@@ -193,6 +193,15 @@ def _parse_empty_result(text):
     return "UNKNOWN", ""
 
 
+def _config_get(cfg, key):
+    """从 dict 或 pydantic provider config 对象取键值。"""
+    if cfg is None:
+        return None
+    if isinstance(cfg, dict):
+        return cfg.get(key)
+    return getattr(cfg, key, None)
+
+
 def _format_observation_date(timestamp):
     """observation_timestamp(ISO,可能带 +00:00) -> 'YYYY-MM-DD HH:MM:SS'(本地时区,无后缀)。
 
@@ -259,9 +268,14 @@ class _KscMemoryMixin:
         return store
 
     def _embedding_dims(self) -> int:
-        """取 embedding 维度:优先 embedder config 的 embedding_model_dims,回退 embedding_model.config。"""
-        embedder_cfg = self.config.embedder.config or {}
-        dims = embedder_cfg.get("embedding_model_dims") if isinstance(embedder_cfg, dict) else None
+        """取 embedding 维度:优先 vector_store config(与 episode 主库一致),回退 embedder config,再回退 embedding_model。
+
+        config 可能是 dict 或 pydantic provider config 对象(PGVectorConfig),故用 getattr 兼容两者。
+        """
+        vs_cfg = self.config.vector_store.config
+        dims = _config_get(vs_cfg, "embedding_model_dims")
+        if not dims:
+            dims = _config_get(self.config.embedder.config, "embedding_model_dims")
         if not dims:
             dims = getattr(getattr(self.embedding_model, "config", None), "embedding_dims", None)
         return int(dims or 1536)
@@ -786,12 +800,14 @@ class _KscMemoryMixin:
 
         if self._atomic_store is not None:
             try:
-                self._atomic_store.delete_col()
+                # PGVector.reset = delete_col + create_col:清表并重建,保留实例(避免 __del__ 关共享 pool)
+                if hasattr(self._atomic_store, "reset"):
+                    self._atomic_store.reset()
+                else:
+                    self._atomic_store.delete_col()
+                    self._atomic_store._ensure_collection()
             except Exception as e:
-                logger.warning("atomic_store.delete_col() failed: %s", e)
-            # 保留 PGVector 实例(不置 None):其 connection_pool 与 history 共享,
-            # 置 None 触发 GC 时 PGVector.__del__ 会误关共享 pool。表已 delete_col,
-            # 后续 insert 会经 _ensure_collection 重建,无需重建实例。
+                logger.warning("atomic_store reset failed: %s", e)
 
         if self.extraction_pool is not None:
             try:
