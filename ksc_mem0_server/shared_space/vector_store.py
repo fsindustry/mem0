@@ -128,10 +128,14 @@ class SharedVectorStore:
     def delete_by_space(self, space_id: str) -> int:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    sql.SQL("DELETE FROM {} WHERE metadata->>'space_id' = %s").format(sql.Identifier(self.collection)),
-                    (space_id,),
-                )
-                n = cur.rowcount
+                n = self._delete_by_space_in_tx(cur, space_id)
             conn.commit()
         return n
+
+    def _delete_by_space_in_tx(self, cur, space_id: str) -> int:
+        """在调用方事务的 cursor 上删该空间的共享向量(供 delete_space 单事务原子提交)。返回删除行数。"""
+        cur.execute(
+            sql.SQL("DELETE FROM {} WHERE metadata->>'space_id' = %s").format(sql.Identifier(self.collection)),
+            (space_id,),
+        )
+        return cur.rowcount

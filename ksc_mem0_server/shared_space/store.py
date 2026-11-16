@@ -159,14 +159,18 @@ class SharedSpaceStore:
     def delete_space(self, space_id: str) -> bool:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM shared_space_rules WHERE space_id = %s", (space_id,))
-                cur.execute("DELETE FROM shared_space_members WHERE space_id = %s", (space_id,))
-                cur.execute("DELETE FROM shared_space_fact_pending WHERE space_id = %s", (space_id,))
-                cur.execute("DELETE FROM shared_space_batches WHERE space_id = %s", (space_id,))
-                cur.execute("DELETE FROM shared_spaces WHERE space_id = %s", (space_id,))
-                n = cur.rowcount
+                n = self._delete_space_in_tx(cur, space_id)
             conn.commit()
         return bool(n)
+
+    def _delete_space_in_tx(self, cur, space_id: str) -> int:
+        """在调用方事务的 cursor 上删 5 张关系表(供 delete_space 单事务原子提交)。返回 spaces 表删除行数。"""
+        cur.execute("DELETE FROM shared_space_rules WHERE space_id = %s", (space_id,))
+        cur.execute("DELETE FROM shared_space_members WHERE space_id = %s", (space_id,))
+        cur.execute("DELETE FROM shared_space_fact_pending WHERE space_id = %s", (space_id,))
+        cur.execute("DELETE FROM shared_space_batches WHERE space_id = %s", (space_id,))
+        cur.execute("DELETE FROM shared_spaces WHERE space_id = %s", (space_id,))
+        return cur.rowcount
 
     def adjust_pending_tokens(self, space_id: str, delta: int) -> bool:
         with self.pool.connection() as conn:

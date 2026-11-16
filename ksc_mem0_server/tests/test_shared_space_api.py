@@ -87,3 +87,36 @@ def test_shared_space_api_404_and_400(pg_settings, mock_mem0_factories):
         assert r.status_code == 400
     reg.close_all()
     reset_registry()
+
+
+def test_delete_space_is_atomic_no_orphan_vector(pg_settings, mock_mem0_factories):
+    """S2:删空间单事务原子——共享向量 + 5 关系表全删,无孤儿向量/孤儿空间。"""
+    reset_registry()
+    reg = get_registry()
+    rt = reg.get_or_create("p1")
+    app = create_app()
+    headers = {"X-Product-Id": "p1"}
+    with TestClient(app) as client:
+        r = client.post("/v1/shared_spaces", json={"name": "atomic-space", "extract_enabled": True}, headers=headers)
+        space_id = r.json()["space_id"]
+        client.post(f"/v1/shared_spaces/{space_id}/members", json={"members": [["u1", "user"]]}, headers=headers)
+        client.post(f"/v1/shared_spaces/{space_id}/rules", json={"content": "r"}, headers=headers)
+        # 写一条共享向量(带 space_id 标签)
+        rt.shared_vector_store.upsert(["m1"], [[0.1] * 1536], [{"space_id": space_id, "data": "shared fact", "user_id": "u1"}])
+        assert rt.shared_vector_store.count(space_id) == 1
+
+        # 删空间(单事务原子)
+        r = client.delete(f"/v1/shared_spaces/{space_id}", headers=headers)
+        assert r.status_code == 200
+
+        # 共享向量已清(无孤儿向量)
+        assert rt.shared_vector_store.count(space_id) == 0
+        # 关系表已清(无孤儿空间)
+        assert rt.shared_space_store.get_space(space_id) is None
+        with rt.pool.connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM shared_space_members WHERE space_id = %s", (space_id,))
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT count(*) FROM shared_space_rules WHERE space_id = %s", (space_id,))
+            assert cur.fetchone()[0] == 0
+    reg.close_all()
+    reset_registry()

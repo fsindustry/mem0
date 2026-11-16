@@ -107,8 +107,12 @@ def set_enabled(space_id: str, req: SpaceEnableUpdate, runtime: ProductRuntime =
 @router.delete("/{space_id}", summary="Delete a shared space")
 def delete_space(space_id: str, runtime: ProductRuntime = Depends(get_runtime)):
     _require_space(runtime.shared_space_store, space_id)
-    runtime.shared_vector_store.delete_by_space(space_id)
-    runtime.shared_space_store.delete_space(space_id)
+    # 单事务原子:共享向量表 + 5 张关系表全删或全留,消除中间崩溃的孤儿空间/孤儿向量。
+    with runtime.pool.connection() as conn:
+        with conn.cursor() as cur:
+            runtime.shared_vector_store._delete_by_space_in_tx(cur, space_id)
+            runtime.shared_space_store._delete_space_in_tx(cur, space_id)
+        conn.commit()
     return {"message": "deleted", "space_id": space_id}
 
 
