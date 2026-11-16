@@ -188,3 +188,33 @@ def test_gc_candidates_and_gc_done(ts):
     if run1["review_id"] in candidates:
         ts.gc_done(run1["review_id"])
         assert run1["review_id"] not in ts.gc_candidates(retention_seconds=0)
+
+
+# --- S1: _publish 单事务原子性(消除孤儿快照) ---
+
+
+def test_publish_atomic_rolls_back_upsert_on_publish_failure(product_pool):
+    """_publish 单事务:materialize 成功但 publish 步骤失败时,事务整体回滚(run 仍 CLAIMED,无 MATERIALIZED 残留)。"""
+    from ksc_mem0_server.summary import SummaryVectorStore
+
+    ensure_summary_schema(product_pool)
+    ts = SummaryTaskStore(product_pool, "p1")
+    store = SummaryVectorStore(product_pool, dims=8)
+    _register_ready(ts)
+    run = ts.claim("u1", "r1")
+
+    # 模拟 _publish 单事务:materialize_in_tx 成功 -> upsert_in_tx 成功 -> publish_in_tx 抛异常
+    # 事务应整体回滚(run 不进 MATERIALIZED)。
+    import psycopg
+
+    with pytest.raises(LeaseLost):
+        with store.pool.connection() as conn:
+            with conn.cursor() as cur:
+                ts._materialize_in_tx(cur, run, [{"id": "e1", "metadata": {}, "vectors": [0.1] * 8}])
+                store._upsert_in_tx(cur, [("e1", [0.1] * 8, psycopg.types.json.Json({"user_id": "u1", "run_id": "r1", "data": "x"}))])
+                raise LeaseLost("simulated publish failure")
+
+    # 单事务回滚:run 仍 CLAIMED(未 MATERIALIZED)
+    with product_pool.connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM summary_review_runs WHERE review_id = %s", (run["review_id"],))
+        assert cur.fetchone()[0] == "CLAIMED"

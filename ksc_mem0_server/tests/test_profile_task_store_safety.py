@@ -205,3 +205,31 @@ def test_gc_candidates_and_gc_done(product_pool):
             row = cur.fetchone()
     assert row[0] == "GC_DONE"
     assert row[1] is None  # candidate_manifest 已清空
+
+
+# --- S1: _publish 单事务原子性(消除孤儿快照) ---
+
+
+def test_publish_atomic_rolls_back_upsert_on_publish_failure(product_pool):
+    """_publish 单事务:materialize 成功但 publish 步骤失败时,事务整体回滚(run 仍 CLAIMED,无 MATERIALIZED 残留)。"""
+    from ksc_mem0_server.profile import ProfileStore
+
+    ensure_profile_schema(product_pool)
+    ts = ProfileTaskStore(product_pool, "p1")
+    store = ProfileStore(product_pool, dims=8)
+    _register_ready(ts, inputs={"text": "x"})
+    run = ts.claim("u1", "s1")
+
+    # 模拟 _publish 单事务:materialize_in_tx 成功 -> upsert_in_tx 成功 -> publish_in_tx 抛异常
+    # 事务应整体回滚(run 不进 MATERIALIZED)。
+    with pytest.raises(LeaseLost):
+        with store.pool.connection() as conn:
+            with conn.cursor() as cur:
+                ts._materialize_in_tx(cur, run, [{"id": "e1", "metadata": {}, "vectors": [0.1] * 8}])
+                store._upsert_in_tx(cur, [("e1", [0.1] * 8, __import__("psycopg").types.json.Json({"user_id": "u1", "data": "x"}))])
+                raise LeaseLost("simulated publish failure")
+
+    # 单事务回滚:run 仍 CLAIMED(未 MATERIALIZED)
+    with product_pool.connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM profile_review_runs WHERE review_id = %s", (run["review_id"],))
+        assert cur.fetchone()[0] == "CLAIMED"

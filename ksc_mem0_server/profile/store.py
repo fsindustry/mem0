@@ -51,14 +51,20 @@ class ProfileStore:
         if not ids:
             return
         rows = [(i, v, Json(self._normalize_payload(p))) for i, v, p in zip(ids, vectors, payloads)]
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                self._upsert_in_tx(cur, rows)
+            conn.commit()
+
+    def _upsert_in_tx(self, cur, rows) -> None:
+        """在调用方事务的 cursor 上批量 upsert(供 _publish 单事务原子提交)。"""
+        if not rows:
+            return
         stmt = sql.SQL(
             "INSERT INTO {} (id, embedding, metadata) VALUES (%s, %s::vector, %s) "
             "ON CONFLICT (id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata"
         ).format(sql.Identifier(self.collection))
-        with self.pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.executemany(stmt, rows)
-            conn.commit()
+        cur.executemany(stmt, rows)
 
     def _normalize_payload(self, p: Dict[str, Any]) -> Dict[str, Any]:
         p = dict(p)

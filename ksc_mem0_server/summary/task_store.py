@@ -287,77 +287,81 @@ class SummaryTaskStore:
     def materialize(self, run: Dict[str, Any], manifest: Dict[str, Any]) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE summary_review_runs SET status = 'MATERIALIZED', candidate_manifest = %s
-                    WHERE review_id = %s AND lease_token = %s AND lease_epoch = %s AND status = 'CLAIMED'
-                    """,
-                    (Json(manifest), run["review_id"], run["lease_token"], run["lease_epoch"]),
-                )
-                if cur.rowcount != 1:
-                    conn.rollback()
-                    raise LeaseLost("Candidate already frozen or retired")
+                self._materialize_in_tx(cur, run, manifest)
             conn.commit()
+
+    def _materialize_in_tx(self, cur, run: Dict[str, Any], manifest: Dict[str, Any]) -> None:
+        """在调用方事务的 cursor 上 materialize(供 _publish 单事务原子提交)。rowcount!=1 raise LeaseLost。"""
+        cur.execute(
+            """
+            UPDATE summary_review_runs SET status = 'MATERIALIZED', candidate_manifest = %s
+            WHERE review_id = %s AND lease_token = %s AND lease_epoch = %s AND status = 'CLAIMED'
+            """,
+            (Json(manifest), run["review_id"], run["lease_token"], run["lease_epoch"]),
+        )
+        if cur.rowcount != 1:
+            raise LeaseLost("Candidate already frozen or retired")
 
     def publish(self, run: Dict[str, Any], noop: bool = False) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT active_snapshot_id, processed_generation, deleted, lease_token, lease_epoch
-                    FROM summary_state WHERE user_id = %s AND run_id = %s FOR UPDATE
-                    """,
-                    (run["user_id"], run["run_id"]),
-                )
-                st = cur.fetchone()
-                if st is None:
-                    conn.rollback()
-                    return
-                active_snapshot, processed, deleted, ltoken, lepoch = st
-                cur.execute(
-                    "SELECT status FROM summary_review_runs WHERE review_id = %s FOR UPDATE",
-                    (run["review_id"],),
-                )
-                attempt = cur.fetchone()
-                if attempt and attempt[0] in ("PUBLISHED", "NOOP"):
-                    conn.commit()
-                    return
-                if (
-                    deleted
-                    or ltoken != run["lease_token"]
-                    or lepoch != run["lease_epoch"]
-                    or processed != run["from_generation"]
-                    or active_snapshot != run["base_snapshot_id"]
-                ):
-                    conn.rollback()
-                    raise LeaseLost("Summary publication ownership lost")
-                if not noop and active_snapshot and active_snapshot != run["review_id"]:
-                    cur.execute(
-                        "UPDATE summary_review_runs SET status = 'SUPERSEDED', retired_at = now() "
-                        "WHERE review_id = %s AND status = 'PUBLISHED'",
-                        (active_snapshot,),
-                    )
-                new_snapshot = active_snapshot if noop else run["review_id"]
-                cur.execute(
-                    """
-                    UPDATE summary_state
-                    SET active_snapshot_id = %s, processed_generation = %s,
-                        lease_token = NULL, lease_until = NULL, lease_epoch = 0,
-                        next_run_at = now(), retry_count = 0, last_error = NULL
-                    WHERE user_id = %s AND run_id = %s
-                    """,
-                    (new_snapshot, run["target_generation"], run["user_id"], run["run_id"]),
-                )
-                cur.execute(
-                    "UPDATE summary_change_events SET status = 'ACKED' "
-                    "WHERE user_id = %s AND run_id = %s AND status = 'READY' AND generation <= %s",
-                    (run["user_id"], run["run_id"], run["target_generation"]),
-                )
-                cur.execute(
-                    "UPDATE summary_review_runs SET status = %s WHERE review_id = %s",
-                    ("NOOP" if noop else "PUBLISHED", run["review_id"]),
-                )
+                self._publish_in_tx(cur, run, noop)
             conn.commit()
+
+    def _publish_in_tx(self, cur, run: Dict[str, Any], noop: bool = False) -> None:
+        """在调用方事务的 cursor 上 publish(供 _publish 单事务原子提交)。校验失败 raise LeaseLost。"""
+        cur.execute(
+            """
+            SELECT active_snapshot_id, processed_generation, deleted, lease_token, lease_epoch
+            FROM summary_state WHERE user_id = %s AND run_id = %s FOR UPDATE
+            """,
+            (run["user_id"], run["run_id"]),
+        )
+        st = cur.fetchone()
+        if st is None:
+            return
+        active_snapshot, processed, deleted, ltoken, lepoch = st
+        cur.execute(
+            "SELECT status FROM summary_review_runs WHERE review_id = %s FOR UPDATE",
+            (run["review_id"],),
+        )
+        attempt = cur.fetchone()
+        if attempt and attempt[0] in ("PUBLISHED", "NOOP"):
+            return
+        if (
+            deleted
+            or ltoken != run["lease_token"]
+            or lepoch != run["lease_epoch"]
+            or processed != run["from_generation"]
+            or active_snapshot != run["base_snapshot_id"]
+        ):
+            raise LeaseLost("Summary publication ownership lost")
+        if not noop and active_snapshot and active_snapshot != run["review_id"]:
+            cur.execute(
+                "UPDATE summary_review_runs SET status = 'SUPERSEDED', retired_at = now() "
+                "WHERE review_id = %s AND status = 'PUBLISHED'",
+                (active_snapshot,),
+            )
+        new_snapshot = active_snapshot if noop else run["review_id"]
+        cur.execute(
+            """
+            UPDATE summary_state
+            SET active_snapshot_id = %s, processed_generation = %s,
+                lease_token = NULL, lease_until = NULL, lease_epoch = 0,
+                next_run_at = now(), retry_count = 0, last_error = NULL
+            WHERE user_id = %s AND run_id = %s
+            """,
+            (new_snapshot, run["target_generation"], run["user_id"], run["run_id"]),
+        )
+        cur.execute(
+            "UPDATE summary_change_events SET status = 'ACKED' "
+            "WHERE user_id = %s AND run_id = %s AND status = 'READY' AND generation <= %s",
+            (run["user_id"], run["run_id"], run["target_generation"]),
+        )
+        cur.execute(
+            "UPDATE summary_review_runs SET status = %s WHERE review_id = %s",
+            ("NOOP" if noop else "PUBLISHED", run["review_id"]),
+        )
 
     def fail(self, run: Dict[str, Any], error: str) -> None:
         with self.pool.connection() as conn:

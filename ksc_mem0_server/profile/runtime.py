@@ -139,8 +139,12 @@ class ProfileRuntime:
     def _publish(self, run, entries, heartbeat) -> None:
         if entries is None:
             heartbeat.check()
-            self.tasks.materialize(run, [])
-            self.tasks.publish(run, noop=True)
+            # noop 路径:materialize + publish 同事务原子(noop 无向量写入)
+            with self.store.pool.connection() as conn:
+                with conn.cursor() as cur:
+                    self.tasks._materialize_in_tx(cur, run, [])
+                    self.tasks._publish_in_tx(cur, run, noop=True)
+                conn.commit()
             return
         now = datetime.now(timezone.utc).isoformat()
         manifest = []
@@ -163,15 +167,19 @@ class ProfileRuntime:
             vector = self.reviewer.embedding_model.embed(payload["data"], "add")
             manifest.append({"id": pid, "metadata": payload, "vectors": vector})
         heartbeat.check()
-        self.tasks.materialize(run, manifest)
-        if manifest:
-            self.store.upsert(
-                [m["id"] for m in manifest],
-                [m["vectors"] for m in manifest],
-                [m["metadata"] for m in manifest],
-            )
-        heartbeat.check()
-        self.tasks.publish(run)
+        # 单事务原子:materialize(CAS) -> upsert(向量) -> publish(state 切换),全成功或全回滚,
+        # 消除中间崩溃的孤儿快照(向量已写但 active_snapshot_id 未切)。
+        upsert_rows = [(m["id"], m["vectors"], self.store._normalize_payload(m["metadata"])) for m in manifest]
+        with self.store.pool.connection() as conn:
+            with conn.cursor() as cur:
+                self.tasks._materialize_in_tx(cur, run, manifest)
+                if manifest:
+                    from psycopg.types.json import Json
+
+                    rows = [(i, v, Json(p)) for i, v, p in upsert_rows]
+                    self.store._upsert_in_tx(cur, rows)
+                self.tasks._publish_in_tx(cur, run)
+            conn.commit()
 
     def trigger(self, user_id: str, strategy_id: str, inputs: list, operation: str = None) -> str:
         """登记一个就绪事件(新记忆作为 inputs),返回 event_id。"""
