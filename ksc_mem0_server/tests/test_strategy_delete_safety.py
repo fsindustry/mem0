@@ -60,3 +60,81 @@ def test_cross_instance_reload_after_atomic_bump(product_pool):
     s2 = StrategyStore(product_pool, "p1")  # s2 先构造,读到当前版本
     s1.create_strategy("s", "fact", "p")  # s1 此后 bump
     assert s2.check_and_reload() is True  # s2 检测到 s1 的版本变化
+
+
+# --- B6 cascade:删除策略级联清记忆 ---
+
+
+def _vec():
+    import random
+
+    return [random.random() for _ in range(8)]
+
+
+def test_cascade_delete_profile_memories(product_pool):
+    """delete_memories=true 删 profile 策略,清 profile_store 该 strategy_id 记忆 + profile_state。"""
+    from ksc_mem0_server.profile.schema import ensure_profile_schema
+    from ksc_mem0_server.profile.store import ProfileStore
+    from ksc_mem0_server.profile.strategy import ProfileStrategyStore
+    from ksc_mem0_server.strategy.store import StrategyStore
+
+    ensure_profile_schema(product_pool)
+    store = StrategyStore(product_pool, "p1")
+    created = store.create_strategy("prof-s", "profile", "p")
+    pstore = ProfileStore(product_pool, dims=8)
+    pstrategy = ProfileStrategyStore(product_pool, "p1", store)
+    # 写一条 profile 记忆带 strategy_id
+    pstore.upsert(["m1"], [_vec()], [{"user_id": "u1", "strategy_id": created["id"], "category": "identity", "data": "x"}])
+    assert len(pstore.search(_vec(), filters={"user_id": "u1"}, limit=10)) == 1
+    # cascade 删
+    from ksc_mem0_server.api.strategies import _cascade_delete_memories
+    from types import SimpleNamespace
+
+    rt = SimpleNamespace(
+        profile_store=pstore,
+        profile_strategy_store=pstrategy,
+        summary_store=None,
+        strategy_store=store,
+    )
+    _cascade_delete_memories(rt, created["id"], "profile")
+    # profile 记忆已清
+    assert len(pstore.search(_vec(), filters={"user_id": "u1"}, limit=10)) == 0
+
+
+def test_cascade_delete_summary_memories(product_pool):
+    """delete_memories=true 删 summary 策略,清 summary_store 该 strategy_id 记忆。"""
+    from ksc_mem0_server.summary.schema import ensure_summary_schema
+    from ksc_mem0_server.summary.store import SummaryVectorStore
+    from ksc_mem0_server.strategy.store import StrategyStore
+
+    ensure_summary_schema(product_pool)
+    store = StrategyStore(product_pool, "p1")
+    created = store.create_strategy("sum-s", "summary", "p")
+    sstore = SummaryVectorStore(product_pool, dims=8)
+    sstore.upsert(["m1"], [_vec()], [{"user_id": "u1", "run_id": "r1", "strategy_id": created["id"], "section": "overview", "data": "x"}])
+    assert len(sstore.list(filters={"user_id": "u1", "run_id": "r1"}, limit=10)) == 1
+    from ksc_mem0_server.api.strategies import _cascade_delete_memories
+    from types import SimpleNamespace
+
+    rt = SimpleNamespace(
+        profile_store=None,
+        profile_strategy_store=None,
+        summary_store=sstore,
+        strategy_store=store,
+    )
+    _cascade_delete_memories(rt, created["id"], "summary")
+    # summary 记忆已清
+    assert len(sstore.list(filters={"user_id": "u1", "run_id": "r1"}, limit=10)) == 0
+
+
+def test_cascade_delete_fact_strategy_pending_two_step(product_pool):
+    """fact 策略 cascade 标 pending(依赖两步抽取 atomic_store),不抛错。"""
+    from ksc_mem0_server.strategy.store import StrategyStore
+    from ksc_mem0_server.api.strategies import _cascade_delete_memories
+    from types import SimpleNamespace
+
+    store = StrategyStore(product_pool, "p1")
+    created = store.create_strategy("fact-s", "fact", "p")
+    rt = SimpleNamespace(profile_store=None, profile_strategy_store=None, summary_store=None, strategy_store=store)
+    result = _cascade_delete_memories(rt, created["id"], "fact")
+    assert "pending" in result["fact_cascade"]

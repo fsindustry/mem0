@@ -147,3 +147,18 @@ class SummaryVectorStore:
             with conn.cursor() as cur:
                 cur.execute(sql.SQL("DELETE FROM {} {}").format(sql.Identifier(self.collection), where), params)
             conn.commit()
+
+    def delete_by_strategy(self, strategy_id: str) -> None:
+        """按 strategy_id 跨 scope 删除(级联清策略记忆用,绕 scope 守卫)。
+
+        策略删除级联需清该 strategy_id 的所有用户记忆,不受 _require_scope 限制。
+        """
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("DELETE FROM {} WHERE metadata->>'strategy_id' = %s").format(
+                        sql.Identifier(self.collection)
+                    ),
+                    (strategy_id,),
+                )
+            conn.commit()
