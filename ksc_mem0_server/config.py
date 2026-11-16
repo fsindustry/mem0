@@ -70,6 +70,18 @@ class Settings:
     # 版本链裁剪保留天数(<=0 禁用)。VersionChainGC 按 owner 裁剪超期 COMPLETED 链项。
     digests_version_chain_retention_days: int = field(default_factory=lambda: _env_int("DIGESTS_VERSION_CHAIN_RETENTION_DAYS", 7))
 
+    # --- extraction compensation scanner(全局单例) ---
+    # 补偿扫描开关:关闭则 scanner 不做周期补偿(手动触发仍可)。
+    extraction_compensation_enabled: bool = field(default_factory=lambda: _env_bool("EXTRACTION_COMPENSATION_ENABLED", True))
+    # 扫描间隔(秒)。
+    extraction_compensation_interval_seconds: int = field(default_factory=lambda: _env_int("EXTRACTION_COMPENSATION_INTERVAL_SECONDS", 30))
+    # 单 product 单轮分页大小 + 单轮总处理上限(batch * 4)。
+    extraction_compensation_batch_size: int = field(default_factory=lambda: _env_int("EXTRACTION_COMPENSATION_BATCH_SIZE", 50))
+    # 最大重试次数,超过转 DEAD 死信。
+    extraction_compensation_max_retry: int = field(default_factory=lambda: _env_int("EXTRACTION_COMPENSATION_MAX_RETRY", 5))
+    # 扫描回看窗口(小时),仅扫近期 PENDING 防每轮重扫历史积压(<=0 不限)。
+    extraction_compensation_lookback_hours: int = field(default_factory=lambda: _env_int("EXTRACTION_COMPENSATION_LOOKBACK_HOURS", 48))
+
     def pg_conninfo(self, dbname: str, *, sslmode: str | None = None) -> str:
         """构造 psycopg3 conninfo 字符串。"""
         conninfo = f"postgresql://{self.pg_user}:{self.pg_password}@{self.pg_host}:{self.pg_port}/{dbname}"

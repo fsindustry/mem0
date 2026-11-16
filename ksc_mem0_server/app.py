@@ -21,28 +21,29 @@ _stop_event = threading.Event()
 _scanner: FailureCompensationScanner | None = None
 
 
-def _rerun(runtime, failure: dict) -> bool:
+def _rerun(runtime, failure: dict) -> dict:
     """失败补偿 rerun 回调:按 strategy_type 路由到对应子系统的重跑。
 
-    profile/summary 策略触发对应 runtime.review;fact 触发 ExtractionRerunner 重跑 episode
-    的 eventlog 抽取(从 vector_store 取回 episode payload,重建 ctx,重跑 worker 落库丢失 facts)。
+    返回 dict {"success":bool,"dependency":Optional[str],"error":...,"facts_persisted":int}:
+      - profile/summary 策略触发对应 runtime.review(无 dependency 区分)。
+      - fact 触发 ExtractionRerunner 重跑 episode 的 eventlog 抽取,返回含 dependency(供
+        scanner 区分依赖故障延期 vs 普通失败重试)。
     """
     stype = failure.get("strategy_type", "fact")
     user_id = failure.get("user_id") or ""
     try:
         if stype == "profile":
             runtime.profile_runtime.review(user_id, failure.get("strategy_id", "default"))
-        elif stype == "summary":
+            return {"success": True, "error": None, "facts_persisted": 0}
+        if stype == "summary":
             runtime.summary_runtime.review(user_id, failure.get("run_id", "default"))
-        else:
-            # fact:重建 ctx 重跑 episode 的 eventlog 抽取,落库丢失的 atomic facts
-            rerunner = ExtractionRerunner(lambda: runtime.facts)
-            result = rerunner.rerun(failure)
-            return bool(result.get("success"))
-        return True
-    except Exception:
+            return {"success": True, "error": None, "facts_persisted": 0}
+        # fact:重建 ctx 重跑 episode 的 eventlog 抽取,落库丢失的 atomic facts
+        rerunner = ExtractionRerunner(lambda: runtime.facts)
+        return rerunner.rerun(failure)
+    except Exception as e:
         logger.exception("rerun failed for failure %s", failure.get("id"))
-        return False
+        return {"success": False, "error": str(e), "facts_persisted": 0}
 
 
 @asynccontextmanager

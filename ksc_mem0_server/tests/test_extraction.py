@@ -86,7 +86,7 @@ def test_scanner_compensates(pg_settings, mock_mem0_factories):
 
     def rerun(runtime, failure):
         calls.append(failure["id"])
-        return True
+        return {"success": True, "error": None, "facts_persisted": 0}
 
     stop = threading.Event()
     scanner = FailureCompensationScanner(stop, reg, rerun, interval=0.5)
@@ -98,6 +98,102 @@ def test_scanner_compensates(pg_settings, mock_mem0_factories):
         assert calls, "scanner did not compensate"
         # 补偿成功 → SUCCEEDED,不再 due
         assert store.due() == []
+    finally:
+        stop.set()
+        scanner.join(timeout=2)
+    reg.close_all()
+
+
+# --- B4 scanner 增强:防雪崩 + 依赖故障延期 + 配置驱动 ---
+
+
+def test_scanner_defers_dependency_failure(pg_settings, mock_mem0_factories):
+    """rerun 返回 dependency=llm -> defer_dependency_failure(不增 retry),非 complete_failed_attempt。"""
+    reset_registry()
+    reg = get_registry()
+    rt = reg.get_or_create("p1")
+    store = rt.extraction_failure_store
+    store.record("ep1", "s1", "extract", strategy_type="fact", user_id="u1")
+
+    def rerun(runtime, failure):
+        return {"success": False, "dependency": "llm", "error": "llm down", "facts_persisted": 0}
+
+    stop = threading.Event()
+    scanner = FailureCompensationScanner(stop, reg, rerun, interval=0.5)
+    scanner.start()
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            rows = store.list(status="PENDING")
+            if rows and rows[0]["retry_count"] == 0:
+                # 已被 defer(retry_count 不增,仍 PENDING 但 next_retry_at 推迟)
+                break
+            time.sleep(0.1)
+        rows = store.list(status="PENDING")
+        assert rows, "failure not deferred"
+        assert rows[0]["retry_count"] == 0  # 依赖故障不增 retry
+    finally:
+        stop.set()
+        scanner.join(timeout=2)
+    reg.close_all()
+
+
+def test_scanner_check_pressure_skips(pg_settings, mock_mem0_factories, monkeypatch):
+    """_check_pressure 返回 False -> 该 product 跳过(无补偿)。"""
+    reset_registry()
+    reg = get_registry()
+    rt = reg.get_or_create("p1")
+    store = rt.extraction_failure_store
+    store.record("ep1", "s1", "extract", strategy_type="fact", user_id="u1")
+
+    calls: list = []
+
+    def rerun(runtime, failure):
+        calls.append(failure["id"])
+        return {"success": True, "error": None, "facts_persisted": 0}
+
+    stop = threading.Event()
+    scanner = FailureCompensationScanner(stop, reg, rerun, interval=0.5)
+    # 强制 _check_pressure 返回跳过
+    monkeypatch.setattr(scanner, "_check_pressure", lambda runtime: (False, "forced_skip"))
+    scanner.start()
+    try:
+        time.sleep(1.5)
+        assert calls == [], "scanner should skip product under pressure"
+        # 仍 PENDING(未被补偿)
+        assert len(store.due()) == 1
+    finally:
+        stop.set()
+        scanner.join(timeout=2)
+    reg.close_all()
+
+
+def test_scanner_disabled_no_loop(pg_settings, mock_mem0_factories, monkeypatch):
+    """extraction_compensation_enabled=False -> scanner 不周期补偿(等待 refresh)。"""
+    reset_registry()
+    reg = get_registry()
+    rt = reg.get_or_create("p1")
+    store = rt.extraction_failure_store
+    store.record("ep1", "s1", "extract", strategy_type="fact", user_id="u1")
+
+    calls: list = []
+
+    def rerun(runtime, failure):
+        calls.append(failure["id"])
+        return {"success": True, "error": None, "facts_persisted": 0}
+
+    monkeypatch.setattr(
+        "ksc_mem0_server.extraction.scanner.get_settings",
+        lambda: type(
+            "S", (), {"extraction_compensation_enabled": False, "extraction_compensation_interval_seconds": 30}
+        )(),
+    )
+    stop = threading.Event()
+    scanner = FailureCompensationScanner(stop, reg, rerun, interval=0.5)
+    scanner.start()
+    try:
+        time.sleep(1.5)
+        assert calls == [], "scanner should not run when disabled"
     finally:
         stop.set()
         scanner.join(timeout=2)

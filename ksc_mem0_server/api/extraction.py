@@ -53,5 +53,5 @@ def trigger_compensate():
     scanner = _get_scanner()
     if scanner is None:
         raise HTTPException(status_code=503, detail="Scanner not initialized")
-    n = scanner.scan_once()
-    return {"handled": n}
+    result = scanner.scan_once(ignore_lookback=True)
+    return result
