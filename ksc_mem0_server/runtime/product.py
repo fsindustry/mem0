@@ -8,6 +8,8 @@ FactsMemory 的 vector_store 由 mem0 用 MemoryConfig 创建(pgvector 指向该
 """
 
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from mem0.configs.base import MemoryConfig
@@ -93,6 +95,7 @@ class ProductRuntime:
         init_product_schema(self.pool)
 
         self.strategy_store = StrategyStore(self.pool, product_id)
+        self.extraction_failure_store = ExtractionFailureStore(self.pool, product_id)
         ensure_profile_schema(self.pool)
         self.profile_store = ProfileStore(self.pool, dims=s.embedding_dims)
         self.profile_strategy_store = ProfileStrategyStore(self.pool, product_id, self.strategy_store)
@@ -102,7 +105,6 @@ class ProductRuntime:
         self._build_summary_runtime()
         self._build_digests_runtime()
         self._build_shared_space_runtime()
-        self.extraction_failure_store = ExtractionFailureStore(self.pool, product_id)
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
 
     def _build_shared_space_runtime(self) -> None:
@@ -258,12 +260,28 @@ class ProductRuntime:
             # mem0 super().__init__ 会建一个 SQLiteManager;设 :memory: 使其落在内存,
             # 随即被 FactsMemory 替换为 PostgreSQLHistoryManager,不留无用文件。
             "history_db_path": ":memory:",
+            # 两步抽取配置(从环境变量经 MemoryConfig 读取,显式注入以便测试覆盖)
+            "atomic_fact": os.environ.get("ATOMIC_FACT", "true").lower() in ("1", "true", "yes", "on"),
+            "search_scope": os.environ.get("SEARCH_SCOPE", "episode"),
+            "extraction_retries": int(os.environ.get("EXTRACTION_RETRIES", "2")),
+            "store_raw_input": os.environ.get("STORE_RAW_INPUT", "true").lower() in ("1", "true", "yes", "on"),
+            "extraction_max_workers": int(os.environ.get("EXTRACTION_MAX_WORKERS", "4")),
         }
         custom_instructions = self._config_overrides.get("custom_instructions")
         if custom_instructions:
             cfg["custom_instructions"] = custom_instructions
         config = MemoryConfig(**cfg)
-        return FactsMemory(config, self.pool)
+        extraction_pool = ThreadPoolExecutor(
+            max_workers=config.extraction_max_workers, thread_name_prefix=f"extract-{self.product_id}"
+        )
+        return FactsMemory(
+            config,
+            self.pool,
+            db_name=self.db_name,
+            extraction_pool=extraction_pool,
+            failure_store=self.extraction_failure_store,
+            strategy_store=self.strategy_store,
+        )
 
     def close(self) -> None:
         try:

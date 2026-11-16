@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from .api.main import api_router
 from .config import get_settings
 from .db import init_app_db
-from .extraction import FailureCompensationScanner
+from .extraction import ExtractionRerunner, FailureCompensationScanner
 from .runtime import get_registry
 
 logger = logging.getLogger(__name__)
@@ -24,9 +24,8 @@ _scanner: FailureCompensationScanner | None = None
 def _rerun(runtime, failure: dict) -> bool:
     """失败补偿 rerun 回调:按 strategy_type 路由到对应子系统的重跑。
 
-    P2 提供基础 rerun:profile/summary 策略触发对应 runtime.review;fact 触发 facts.add
-    重跑(此处简化为按 strategy_type 路由 review)。失败记录的 episode_id 对应一次输入,
-    重跑把 inputs 重新喂入对应 runtime。具体 inputs 还原在 P5 完善,此处先按 strategy_type 路由。
+    profile/summary 策略触发对应 runtime.review;fact 触发 ExtractionRerunner 重跑 episode
+    的 eventlog 抽取(从 vector_store 取回 episode payload,重建 ctx,重跑 worker 落库丢失 facts)。
     """
     stype = failure.get("strategy_type", "fact")
     user_id = failure.get("user_id") or ""
@@ -36,8 +35,10 @@ def _rerun(runtime, failure: dict) -> bool:
         elif stype == "summary":
             runtime.summary_runtime.review(user_id, failure.get("run_id", "default"))
         else:
-            # fact:无独立 review,记录为成功(避免无限重试),P5 完善 fact 重跑
-            return True
+            # fact:重建 ctx 重跑 episode 的 eventlog 抽取,落库丢失的 atomic facts
+            rerunner = ExtractionRerunner(lambda: runtime.facts)
+            result = rerunner.rerun(failure)
+            return bool(result.get("success"))
         return True
     except Exception:
         logger.exception("rerun failed for failure %s", failure.get("id"))
