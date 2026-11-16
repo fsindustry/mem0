@@ -14,7 +14,7 @@ FactsMemory(Memory 子类)在 super().__init__ 后将 self.db 替换为本类实
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -30,20 +30,50 @@ CREATE TABLE IF NOT EXISTS history (
     updated_at   TEXT,
     is_deleted   SMALLINT,
     actor_id     TEXT,
-    role         TEXT
+    role         TEXT,
+    memory_type  TEXT,
+    strategy_id  TEXT,
+    user_id      TEXT,
+    agent_id     TEXT,
+    run_id       TEXT
 )
 """
+
+# 两步抽取多维列(对齐 mem0_3 mysql_history)。CREATE IF NOT EXISTS 不迁移既有表结构,
+# 故对已存在的 history 表用 ALTER ADD COLUMN IF NOT EXISTS 补列(PG 11+)。
+_HISTORY_COLUMNS = [
+    ("memory_type", "TEXT"),
+    ("strategy_id", "TEXT"),
+    ("user_id", "TEXT"),
+    ("agent_id", "TEXT"),
+    ("run_id", "TEXT"),
+]
+
+_HISTORY_INDEXES = [
+    # 复合索引供 get_recent_atomic_facts(按 memory_type/scope/created_at 查近期原子事实)
+    "CREATE INDEX IF NOT EXISTS idx_history_scope_time ON history (memory_type, user_id, agent_id, run_id, strategy_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_history_memory_id ON history (memory_id)",
+]
 
 _MESSAGES_DDL = """
 CREATE TABLE IF NOT EXISTS messages (
     id            TEXT PRIMARY KEY,
     session_scope TEXT,
+    episode_id    TEXT,
     role          TEXT,
     content       TEXT,
     name          TEXT,
     created_at    TEXT
 )
 """
+
+_MESSAGES_COLUMNS = [
+    ("episode_id", "TEXT"),
+]
+
+_MESSAGES_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS idx_messages_episode_id ON messages (episode_id)",
+]
 
 
 class PostgreSQLHistoryManager:
@@ -64,12 +94,20 @@ class PostgreSQLHistoryManager:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(_HISTORY_DDL)
+                for name, definition in _HISTORY_COLUMNS:
+                    cur.execute(f'ALTER TABLE history ADD COLUMN IF NOT EXISTS "{name}" {definition}')
+                for idx in _HISTORY_INDEXES:
+                    cur.execute(idx)
             conn.commit()
 
     def _create_messages_table(self) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(_MESSAGES_DDL)
+                for name, definition in _MESSAGES_COLUMNS:
+                    cur.execute(f'ALTER TABLE messages ADD COLUMN IF NOT EXISTS "{name}" {definition}')
+                for idx in _MESSAGES_INDEXES:
+                    cur.execute(idx)
             conn.commit()
 
     # --- history ---
@@ -85,6 +123,11 @@ class PostgreSQLHistoryManager:
         is_deleted: int = 0,
         actor_id: Optional[str] = None,
         role: Optional[str] = None,
+        memory_type: Optional[str] = None,
+        strategy_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
@@ -92,9 +135,10 @@ class PostgreSQLHistoryManager:
                     """
                     INSERT INTO history (
                         id, memory_id, old_memory, new_memory, event,
-                        created_at, updated_at, is_deleted, actor_id, role
+                        created_at, updated_at, is_deleted, actor_id, role,
+                        memory_type, strategy_id, user_id, agent_id, run_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         str(uuid.uuid4()),
@@ -107,6 +151,11 @@ class PostgreSQLHistoryManager:
                         is_deleted,
                         actor_id,
                         role,
+                        memory_type,
+                        strategy_id,
+                        user_id,
+                        agent_id,
+                        run_id,
                     ),
                 )
             conn.commit()
@@ -126,6 +175,11 @@ class PostgreSQLHistoryManager:
                 r.get("is_deleted", 0),
                 r.get("actor_id"),
                 r.get("role"),
+                r.get("memory_type"),
+                r.get("strategy_id"),
+                r.get("user_id"),
+                r.get("agent_id"),
+                r.get("run_id"),
             )
             for r in records
         ]
@@ -135,9 +189,10 @@ class PostgreSQLHistoryManager:
                     """
                     INSERT INTO history (
                         id, memory_id, old_memory, new_memory, event,
-                        created_at, updated_at, is_deleted, actor_id, role
+                        created_at, updated_at, is_deleted, actor_id, role,
+                        memory_type, strategy_id, user_id, agent_id, run_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     rows,
                 )
@@ -149,7 +204,8 @@ class PostgreSQLHistoryManager:
                 cur.execute(
                     """
                     SELECT id, memory_id, old_memory, new_memory, event,
-                           created_at, updated_at, is_deleted, actor_id, role
+                           created_at, updated_at, is_deleted, actor_id, role,
+                           memory_type, strategy_id, user_id, agent_id, run_id
                     FROM history
                     WHERE memory_id = %s
                     ORDER BY created_at ASC, updated_at ASC
@@ -169,12 +225,17 @@ class PostgreSQLHistoryManager:
                 "is_deleted": bool(r[7]),
                 "actor_id": r[8],
                 "role": r[9],
+                "memory_type": r[10],
+                "strategy_id": r[11],
+                "user_id": r[12],
+                "agent_id": r[13],
+                "run_id": r[14],
             }
             for r in rows
         ]
 
     # --- messages ---
-    def save_messages(self, messages: List[Dict[str, Any]], session_scope: str) -> None:
+    def save_messages(self, messages: List[Dict[str, Any]], session_scope: str, episode_id: Optional[str] = None) -> None:
         if not messages:
             return
         now = datetime.now(timezone.utc).isoformat()
@@ -182,6 +243,7 @@ class PostgreSQLHistoryManager:
             (
                 str(uuid.uuid4()),
                 session_scope,
+                episode_id,
                 m.get("role"),
                 m.get("content"),
                 m.get("name"),
@@ -193,8 +255,8 @@ class PostgreSQLHistoryManager:
             with conn.cursor() as cur:
                 cur.executemany(
                     """
-                    INSERT INTO messages (id, session_scope, role, content, name, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO messages (id, session_scope, episode_id, role, content, name, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
                     rows,
                 )
@@ -239,6 +301,73 @@ class PostgreSQLHistoryManager:
         ]
 
     # --- 生命周期 ---
+    def get_recent_atomic_facts(
+        self,
+        *,
+        user_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        run_id: Optional[str] = None,
+        strategy_id: Optional[str] = None,
+        seconds: int = 60,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """查近期原子事实(memory_type='atomic',created_at 在窗口内),供去重合并。
+
+        best-effort:无筛选维度则返回空(避免全表扫)。窗口用 ISO8601 字符串字典序比较
+        (与建表存 ISO8601 一致,字典序 == 时间序)。
+        """
+        clauses = ["memory_type = %s"]
+        params: list = ["atomic"]
+        if user_id is not None:
+            clauses.append("user_id = %s")
+            params.append(user_id)
+        if agent_id is not None:
+            clauses.append("agent_id = %s")
+            params.append(agent_id)
+        if run_id is not None:
+            clauses.append("run_id = %s")
+            params.append(run_id)
+        if strategy_id is not None:
+            clauses.append("strategy_id = %s")
+            params.append(strategy_id)
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        clauses.append("created_at >= %s")
+        params.append(cutoff)
+        params.append(limit)
+        where = " AND ".join(clauses)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT memory_id, new_memory, strategy_id, user_id, agent_id, run_id, created_at, event
+                    FROM history WHERE {where} ORDER BY created_at DESC LIMIT %s
+                    """,
+                    params,
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "memory_id": r[0],
+                "new_memory": r[1],
+                "strategy_id": r[2],
+                "user_id": r[3],
+                "agent_id": r[4],
+                "run_id": r[5],
+                "created_at": r[6],
+                "event": r[7],
+            }
+            for r in rows
+        ]
+
+    def delete_messages_by_episode(self, episode_id: str) -> int:
+        """删该 episode 关联的原始消息(级联删 episode 时调用)。返回删除数。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM messages WHERE episode_id = %s", (episode_id,))
+                n = cur.rowcount
+            conn.commit()
+        return n
+
     def reset(self) -> None:
         """Drop and recreate the history and messages tables."""
         with self.pool.connection() as conn:

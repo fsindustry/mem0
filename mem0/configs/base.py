@@ -13,6 +13,21 @@ home_dir = os.path.expanduser("~")
 mem0_dir = os.environ.get("MEM0_DIR") or os.path.join(home_dir, ".mem0")
 
 
+def _get_env_bool(name: str, default: bool) -> bool:
+    """Read a boolean env var; accepts 1/0, true/false, yes/no (case-insensitive)."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _get_env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return int(raw)
+
+
 class MemoryItem(BaseModel):
     id: str = Field(..., description="The unique identifier for the text data")
     memory: str = Field(
@@ -54,6 +69,43 @@ class MemoryConfig(BaseModel):
     custom_instructions: Optional[str] = Field(
         description="Custom instructions for fact extraction",
         default=None,
+    )
+    # --- Two-step extraction (episode -> eventlog atomic facts) ---
+    atomic_fact: bool = Field(
+        description="Enable two-step extraction: persist an episode then derive atomic facts.",
+        default_factory=lambda: _get_env_bool("ATOMIC_FACT", True),
+    )
+    search_scope: str = Field(
+        description="Retrieval scope: 'episode' (default), 'atomic', or 'all'.",
+        default_factory=lambda: os.environ.get("SEARCH_SCOPE", "episode"),
+    )
+    extraction_retries: int = Field(
+        description="LLM extraction retry count on transient failure.",
+        default_factory=lambda: _get_env_int("EXTRACTION_RETRIES", 2),
+    )
+    store_raw_input: bool = Field(
+        description="Persist raw input alongside the episode payload.",
+        default_factory=lambda: _get_env_bool("STORE_RAW_INPUT", True),
+    )
+    sync_add_wait_for_completion: bool = Field(
+        description="Synchronous add waits for eventlog fanout to finish before returning.",
+        default_factory=lambda: _get_env_bool("SYNC_ADD_WAIT_FOR_COMPLETION", True),
+    )
+    extraction_max_workers: int = Field(
+        description="Max worker threads for the eventlog fanout pool (>= number of enabled fact strategies + 1).",
+        default_factory=lambda: _get_env_int("EXTRACTION_MAX_WORKERS", 4),
+    )
+    retry_empty_extraction: bool = Field(
+        description="Retry when LLM extraction returns an empty result.",
+        default_factory=lambda: _get_env_bool("RETRY_EMPTY_EXTRACTION", True),
+    )
+    extraction_compensation_enabled: bool = Field(
+        description="Enable the failure compensation scanner loop.",
+        default_factory=lambda: _get_env_bool("EXTRACTION_COMPENSATION_ENABLED", True),
+    )
+    add_timing_logging: bool = Field(
+        description="Log per-stage timing for the add pipeline.",
+        default_factory=lambda: _get_env_bool("ADD_TIMING_LOGGING", False),
     )
 
 
