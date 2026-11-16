@@ -14,11 +14,14 @@ from .config import get_settings
 from .db import init_app_db
 from .extraction import ExtractionRerunner, FailureCompensationScanner
 from .runtime import get_registry
+from .tasks import GLOBAL_TASK_QUEUE, PublisherWorker, TaskConsumer
 
 logger = logging.getLogger(__name__)
 
 _stop_event = threading.Event()
 _scanner: FailureCompensationScanner | None = None
+_consumer: TaskConsumer | None = None
+_publisher_worker: PublisherWorker | None = None
 
 
 def _rerun(runtime, failure: dict) -> dict:
@@ -50,15 +53,26 @@ def _rerun(runtime, failure: dict) -> dict:
 async def lifespan(app: FastAPI):
     init_app_db()
     logger.info("App DB initialized")
-    global _scanner
+    global _scanner, _consumer, _publisher_worker
     _scanner = FailureCompensationScanner(_stop_event, get_registry(), _rerun, interval=30.0)
     _scanner.start()
     logger.info("Compensation scanner started")
+    # 异步任务管线:consumer 从 GLOBAL_TASK_QUEUE 取任务路由到 handler;publisher worker
+    # 周期遍历各 product 调 publishers.publish_round 入队(profile/summary/shared_space/digests)。
+    _consumer = TaskConsumer(_stop_event, GLOBAL_TASK_QUEUE, get_registry(), concurrency=4)
+    _consumer.start()
+    _publisher_worker = PublisherWorker(_stop_event, get_registry(), interval=30.0)
+    _publisher_worker.start()
+    logger.info("Task consumer + publisher worker started")
     yield
     _stop_event.set()
     try:
         if _scanner is not None:
             _scanner.join(timeout=5)
+        if _consumer is not None:
+            _consumer.join(timeout=5)
+        if _publisher_worker is not None:
+            _publisher_worker.join(timeout=5)
         get_registry().close_all()
     except Exception:
         logger.warning("shutdown cleanup failed", exc_info=True)

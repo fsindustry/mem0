@@ -24,7 +24,12 @@ class DigestsPublisher:
         self._lease = lease  # 全局 leader 租约(None 时跳过 is_leader 检查,单实例直跑)
 
     def publish_round(self) -> int:
-        """扫 pending_queue 待处理 owners → 入队 overall aggregate。返回入队数。"""
+        """扫 pending_queue 待处理 owners → 入队 overall aggregate。返回入队数。
+
+        全局单 leader:非 leader 跳过(多实例只一个入队 overall 任务)。lease 为 None 时直跑。
+        """
+        if self._lease is not None and not self._lease.is_leader():
+            return 0
         owners = self._pending_queue.pending_owners()
         enqueued = 0
         for owner_type, owner_id in owners:

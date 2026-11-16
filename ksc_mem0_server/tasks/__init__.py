@@ -2,6 +2,7 @@
 
 from .consumer import TaskConsumer
 from .handlers import TaskHandler, clear_handlers, get_handler, register_handler
+from .publisher_worker import PublisherWorker
 from .queue import GLOBAL_TASK_QUEUE, GlobalTaskQueue, TaskItem
 
 __all__ = [
@@ -10,6 +11,7 @@ __all__ = [
     "clear_handlers",
     "get_handler",
     "register_handler",
+    "PublisherWorker",
     "GLOBAL_TASK_QUEUE",
     "GlobalTaskQueue",
     "TaskItem",
