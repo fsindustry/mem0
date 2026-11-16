@@ -4,6 +4,7 @@ from .constants import BUILTIN_SCENE_PREFIXES, Episode, is_builtin_scene, now_is
 from .daemon import DigestsPublisher
 from .feedback_store import DigestsFeedbackStore
 from .gc import MemSceneGC
+from .lease import DIGESTS_LEASE_TABLE, DigestLeaseStore
 from .membox_handler import MEMBOX_CATEGORY, MEMBOX_TASK_TYPE, BoxSnapshot, MemBoxSealHandler, register_membox_handler
 from .overall_handler import OVERALL_CATEGORY, OVERALL_TASK_TYPE, DigestOverallHandler, register_overall_handler
 from .pending_queue import MemBoxPendingQueue
@@ -18,6 +19,7 @@ from .scene_search import scene_search
 from .schema import ensure_digests_schema
 from .settings_store import DigestsSettingsStore
 from .vector_store import MemBoxStore, MemSceneStore
+from .version_chain_gc import DEFAULT_RETENTION_DAYS, VersionChainGC
 
 __all__ = [
     "BUILTIN_SCENE_PREFIXES",
@@ -41,6 +43,10 @@ __all__ = [
     "OVERALL_TASK_TYPE",
     "DigestsPublisher",
     "MemSceneGC",
+    "DigestLeaseStore",
+    "DIGESTS_LEASE_TABLE",
+    "VersionChainGC",
+    "DEFAULT_RETENTION_DAYS",
     "register_membox_handler",
     "register_overall_handler",
     "build_membox_pextract_prompt",

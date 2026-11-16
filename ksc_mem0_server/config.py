@@ -64,6 +64,12 @@ class Settings:
     host: str = field(default_factory=lambda: os.environ.get("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8000))
 
+    # --- digests ---
+    # digest 全局单 leader 租约开关:多实例部署开启,单实例/测试关闭(默认 False,回退无协调)。
+    digests_leader_lease_enabled: bool = field(default_factory=lambda: _env_bool("DIGESTS_LEADER_LEASE_ENABLED", False))
+    # 版本链裁剪保留天数(<=0 禁用)。VersionChainGC 按 owner 裁剪超期 COMPLETED 链项。
+    digests_version_chain_retention_days: int = field(default_factory=lambda: _env_int("DIGESTS_VERSION_CHAIN_RETENTION_DAYS", 7))
+
     def pg_conninfo(self, dbname: str, *, sslmode: str | None = None) -> str:
         """构造 psycopg3 conninfo 字符串。"""
         conninfo = f"postgresql://{self.pg_user}:{self.pg_password}@{self.pg_host}:{self.pg_port}/{dbname}"

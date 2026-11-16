@@ -5,7 +5,7 @@ owner_type+owner_id PK;memory_range/schedule_time 配置;digest_version_chain �
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg.types.json import Json
 
@@ -75,3 +75,28 @@ class DigestsSettingsStore:
                 )
                 row = cur.fetchone()
         return row[0] if row else []
+
+    def list_all_owners(self) -> List[Tuple[str, str, Any, List[str], Any]]:
+        """枚举所有 owner 的 (owner_type, owner_id, schedule_time, digest_version_chain, updated_at)。
+
+        供 VersionChainGC / MemSceneGC 兜底枚举所有 owner:按版本链裁剪超期 COMPLETED 链项
+        + 收集被版本链引用的 record_id 做 GC 保护。chain 在 index 3(对齐 mem0_3 list_all_owners
+        元组约定)。updated_at 为时间戳对象(可能为 None,PG schema 该列 NOT NULL DEFAULT now(),
+        实际非空)。查询异常降级返回 [](不阻断 GC,最坏漏掉一些 owner,下轮补)。
+        """
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT owner_type, owner_id, schedule_time, digest_version_chain, updated_at "
+                        "FROM digests_state LIMIT 10000"
+                    )
+                    rows = cur.fetchall()
+        except Exception:
+            logger.exception("list_all_owners failed, returning empty")
+            return []
+        return [
+            (r[0], r[1], r[2], r[3] or [], r[4])
+            for r in rows
+            if r and r[0] and r[1]
+        ]

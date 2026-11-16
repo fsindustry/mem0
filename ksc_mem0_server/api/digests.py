@@ -60,6 +60,9 @@ def seal_membox(req: SealRequest, runtime: ProductRuntime = Depends(get_runtime)
 
 @router.post("/aggregate", summary="Manually trigger memscene aggregation for an owner")
 def aggregate(req: AggregateRequest, runtime: ProductRuntime = Depends(get_runtime)):
+    # 全局单 leader:开启租约时非 leader 拒绝(503),避免请求路径绕过 leader 产重复。
+    if runtime.digests_lease is not None and not runtime.digests_lease.is_leader():
+        raise HTTPException(status_code=503, detail="Not digest leader; retry on the leader instance")
     runtime.digests_overall_handler.aggregate(req.owner_type, req.owner_id)
     return {"status": "ok", "owner_type": req.owner_type, "owner_id": req.owner_id}
 

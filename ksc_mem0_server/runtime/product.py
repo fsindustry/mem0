@@ -14,6 +14,7 @@ from mem0.configs.base import MemoryConfig
 
 from ..config import get_settings
 from ..digests import (
+    DigestLeaseStore,
     DigestsFeedbackStore,
     DigestsPublisher,
     DigestsSettingsStore,
@@ -22,6 +23,7 @@ from ..digests import (
     MemBoxStore,
     MemSceneGC,
     MemSceneStore,
+    VersionChainGC,
     ensure_digests_schema,
     register_membox_handler,
     register_overall_handler,
@@ -152,8 +154,26 @@ class ProductRuntime:
             pending_queue=self.membox_pending_queue,
         )
         register_overall_handler(self.digests_overall_handler)
-        self.digests_publisher = DigestsPublisher(self.membox_pending_queue, self.product_id)
-        self.memscene_gc = MemSceneGC(self.membox_store, self.memscene_store)
+        # 全局单 leader 租约:多实例部署开启(默认关闭,单实例/测试 None 直跑无协调)。
+        # 开启时建租约表 + 启心跳线程抢主,daemon/gc/version_chain_gc 的 run_forever 与 /aggregate
+        # 端点据此 is_leader 串行,非 leader 跳过/503。
+        if s.digests_leader_lease_enabled:
+            self.digests_lease = DigestLeaseStore(self.pool, enabled=True)
+            self.digests_lease.start_heartbeat()
+        else:
+            self.digests_lease = None
+        self.digests_publisher = DigestsPublisher(
+            self.membox_pending_queue, self.product_id, lease=self.digests_lease
+        )
+        self.memscene_gc = MemSceneGC(
+            self.membox_store, self.memscene_store, settings_store=self.digests_settings_store, lease=self.digests_lease
+        )
+        self.version_chain_gc = VersionChainGC(
+            self.digests_settings_store,
+            self.memscene_store,
+            retention_days=s.digests_version_chain_retention_days,
+            lease=self.digests_lease,
+        )
 
     def _build_summary_runtime(self) -> None:
         ensure_summary_schema(self.pool)
@@ -246,6 +266,12 @@ class ProductRuntime:
         return FactsMemory(config, self.pool)
 
     def close(self) -> None:
+        try:
+            if self.digests_lease is not None:
+                self.digests_lease.stop_heartbeat()
+                self.digests_lease.release()
+        except Exception:
+            logger.exception("Digest lease release failed: %s", self.product_id)
         try:
             if self.facts:
                 self.facts.close()

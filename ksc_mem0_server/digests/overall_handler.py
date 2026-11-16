@@ -7,10 +7,18 @@
   - 保留核心:drain pending_queue → _assign_membox(LLM 判归入/新建)→ 同 scene 累积达阈值合并
     → _merge_and_persist_scene(LLM 合并 + embed + upsert memscene,versioned=False)→ 收尾合并不足阈值
     → range=ALL 总览(scene_id="all",versioned=True,入版本链)
+
+配套未做(TODO,中优先级):
+  - inflight 占位协调(#5):/aggregate 入口写 __inflight__ 占位防并发重复,崩溃转 __fail__。
+    feat 的 aggregate 同步执行 + 全局 leader 租约(#2)+ per-owner 锁(#7)已防跨进程/同进程并发
+    重复,占位的增量价值(崩溃可见性)留待 P5 接 settings_store 占位方法时补。
+  - recover_pending(#6):进程重启后回溯未聚合 membox 按时间序 push 回 pending queue。需 membox
+    加 "已聚合" 标记或独立 digested 表(避免重启后全量重聚合产重复),属 schema 变更,留 P5。
 """
 
 import json
 import logging
+import threading
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -57,6 +65,17 @@ class DigestOverallHandler:
         self._settings_store = settings_store
         self._pending_queue = pending_queue
         self.merge_threshold = merge_threshold
+        # per-owner 锁:串行同 owner 的 aggregate,保护版本链 read-modify-write
+        # (get_version_chain → insert → update_version_chain) 不被并发 lost-update(对齐 mem0_3
+        # OwnerLockMap,简化为 plain dict 无 LRU 上限,对齐 feat membox_handler 风格)。
+        self._owner_locks: Dict[tuple, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def _get_owner_lock(self, key: tuple) -> threading.Lock:
+        with self._locks_guard:
+            if key not in self._owner_locks:
+                self._owner_locks[key] = threading.Lock()
+            return self._owner_locks[key]
 
     def handle(self, user_id: str, payload: Dict[str, Any]) -> None:
         """从 payload 取 owner_type/owner_id,drain pending 并聚合。"""
@@ -65,10 +84,38 @@ class DigestOverallHandler:
         self.aggregate(owner_type, owner_id)
 
     def aggregate(self, owner_type: str, owner_id: str) -> None:
-        """drain 该 owner 的 pending membox → 分类累积 → 合并落 memscene → 生成 all 总览。"""
-        box_ids = self._pending_queue.drain(owner_type, owner_id)
-        if not box_ids:
+        """snapshot 该 owner 的 pending membox → 分类累积 → 合并落 memscene → 生成 all 总览。
+
+        at-least-once(参考 mem0_3):snapshot 不清空队列,消费成功才 ack 移除;消费抛异常
+        incr_retries(达 MAX_RETRIES 丢弃),保证 handler 崩溃后下轮仍含未消费 box,不丢数据。
+        per-owner 锁串行同 owner aggregate,保护版本链 read-modify-write 不被并发 lost-update。
+        """
+        items = self._pending_queue.snapshot(owner_type, owner_id)
+        if not items:
             return
+        box_ids = [it["box_id"] for it in items]
+        box_id_set = set(box_ids)
+        # per-owner 锁:串行同 owner aggregate,护版本链 read-modify-write(snapshot 已在锁外取,
+        # 但 _generate_all_overview 的链 read-modify-write 必须串行;锁内重取 snapshot 防越权)。
+        with self._get_owner_lock((owner_type, owner_id)):
+            # 锁内重取 snapshot:锁外 snapshot 后可能已被他路改动(极端),重取保证 ack 的 box 与处理一致。
+            items = self._pending_queue.snapshot(owner_type, owner_id)
+            if not items:
+                return
+            box_ids = [it["box_id"] for it in items]
+            box_id_set = set(box_ids)
+            try:
+                self._aggregate_boxes(owner_type, owner_id, box_ids)
+            except Exception:
+                # 消费失败:重试计数,达上限丢弃;box 留队列下轮重试(at-least-once)。
+                logger.exception("DigestOverall aggregate failed, will retry owner=%s/%s", owner_type, owner_id)
+                self._pending_queue.incr_retries(owner_type, owner_id, box_id_set)
+                return
+            # 消费成功:ack 移除,完成 at-least-once 闭环。
+            self._pending_queue.ack(owner_type, owner_id, box_id_set)
+
+    def _aggregate_boxes(self, owner_type: str, owner_id: str, box_ids: List[str]) -> None:
+        """drain 指定 box_ids → 分类累积 → 合并落 memscene → 生成 all 总览。抛异常则上层重试。"""
         memboxes = [mb for mb in (self._membox_store.get(bid) for bid in box_ids) if mb is not None]
         if not memboxes:
             return

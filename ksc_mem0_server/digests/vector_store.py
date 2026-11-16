@@ -125,6 +125,21 @@ class MemBoxStore(_BaseVectorStore):
                 rows = cur.fetchall()
         return [{"id": r[0], "payload": r[1]} for r in rows]
 
+    def list_all(self, limit: int = 2000) -> List[Dict[str, Any]]:
+        """全表扫(不限 scope),供 MemSceneGC 反向收集被引用 scene_id。
+
+        GC 需扫所有 membox 的 user_scene_ids/agent_scene_ids 做保护集,无 owner scope 维度
+        (跨 owner 引用),故绕过 _require_scope。仅 GC 内部调用,不暴露为查询 API。
+        """
+        q = sql.SQL("SELECT id, metadata FROM {} ORDER BY (metadata->>'updated_at') DESC LIMIT %s").format(
+            sql.Identifier(self.collection)
+        )
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, [limit])
+                rows = cur.fetchall()
+        return [{"id": r[0], "payload": r[1]} for r in rows]
+
     def count(self, filters: Optional[Dict[str, Any]] = None) -> int:
         self._require_scope(filters, MEMBOX_SCOPE_KEYS)
         where, params = self._build_filter(filters)

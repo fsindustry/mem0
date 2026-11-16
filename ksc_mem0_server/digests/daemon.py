@@ -17,10 +17,11 @@ logger = logging.getLogger(__name__)
 
 
 class DigestsPublisher:
-    def __init__(self, pending_queue, product_id: str, interval: float = 60.0) -> None:
+    def __init__(self, pending_queue, product_id: str, interval: float = 60.0, lease=None) -> None:
         self._pending_queue = pending_queue
         self.product_id = product_id
         self._interval = interval
+        self._lease = lease  # 全局 leader 租约(None 时跳过 is_leader 检查,单实例直跑)
 
     def publish_round(self) -> int:
         """扫 pending_queue 待处理 owners → 入队 overall aggregate。返回入队数。"""
@@ -43,6 +44,9 @@ class DigestsPublisher:
 
     def run_forever(self, stop_event: threading.Event) -> None:
         while not stop_event.wait(self._interval):
+            # 全局单 leader:非 leader 跳过整轮(多实例只一个入队 overall 任务)。lease 为 None 时直跑。
+            if self._lease is not None and not self._lease.is_leader():
+                continue
             try:
                 n = self.publish_round()
                 if n:
