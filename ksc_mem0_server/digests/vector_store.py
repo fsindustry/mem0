@@ -101,6 +101,19 @@ class MemBoxStore(_BaseVectorStore):
                 row = cur.fetchone()
         return {"id": row[0], "payload": row[1]} if row else None
 
+    def get_many(self, box_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """批量取回 membox(N 次单条 get -> 1 次 WHERE id = ANY(%s)),供 aggregate 一次拉所有 box。"""
+        if not box_ids:
+            return {}
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SELECT id, metadata FROM {} WHERE id = ANY(%s)").format(sql.Identifier(self.collection)),
+                    (list(box_ids),),
+                )
+                rows = cur.fetchall()
+        return {r[0]: {"id": r[0], "payload": r[1]} for r in rows}
+
     def search(self, vector: List[float], filters: Dict[str, Any], limit: int = 10) -> List[Dict[str, Any]]:
         self._require_scope(filters, MEMBOX_SCOPE_KEYS)
         where, params = self._build_filter(filters)
@@ -225,6 +238,41 @@ class MemSceneStore(_BaseVectorStore):
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(q, params + [limit])
+                rows = cur.fetchall()
+        return [{"id": r[0], "payload": r[1]} for r in rows]
+
+    def max_version(self, owner_type: str, owner_id: str, scene_id: str) -> int:
+        """SQL 聚合取同 (owner, scene_id) 最大 version_id 数字(替代 list+Python 循环)。
+
+        version_id 可能是纯数字或 "V003" 前缀,用 substring('\d+') 正则提取首个数字序列(与
+        version_num 一致),NULLIF 空串后 cast int,COALESCE 兜底 0。
+        """
+        q = sql.SQL(
+            "SELECT COALESCE(MAX(NULLIF(substring(metadata->>'version_id' from '\\d+'), '')::int), 0) "
+            "FROM {} WHERE metadata->>'owner_id' = %s AND metadata->>'owner_type' = %s "
+            "AND metadata->>'scene_id' = %s"
+        ).format(sql.Identifier(self.collection))
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, (owner_id, owner_type, scene_id))
+                row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+    def latest_per_scene(self, owner_type: str, owner_id: str) -> List[Dict[str, Any]]:
+        """SQL 取每个 scene_id(排除 'all')的最新版本记录(替代 list+Python 分组)。
+
+        用 DISTINCT ON (scene_id) + ORDER BY scene_id, 版本号 DESC,单查询完成"每场景取最大版本"。
+        """
+        q = sql.SQL(
+            "SELECT DISTINCT ON (metadata->>'scene_id') id, metadata FROM {} "
+            "WHERE metadata->>'owner_id' = %s AND metadata->>'owner_type' = %s "
+            "AND metadata->>'scene_id' IS NOT NULL AND metadata->>'scene_id' != 'all' "
+            "ORDER BY metadata->>'scene_id', "
+            "NULLIF(substring(metadata->>'version_id' from '\\d+'), '')::int DESC NULLS LAST"
+        ).format(sql.Identifier(self.collection))
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(q, (owner_id, owner_type))
                 rows = cur.fetchall()
         return [{"id": r[0], "payload": r[1]} for r in rows]
 

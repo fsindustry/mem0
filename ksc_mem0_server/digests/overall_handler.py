@@ -116,7 +116,9 @@ class DigestOverallHandler:
 
     def _aggregate_boxes(self, owner_type: str, owner_id: str, box_ids: List[str]) -> None:
         """drain 指定 box_ids → 分类累积 → 合并落 memscene → 生成 all 总览。抛异常则上层重试。"""
-        memboxes = [mb for mb in (self._membox_store.get(bid) for bid in box_ids) if mb is not None]
+        # 批量取回(1 次 SQL 替代 N 次单条 get)
+        boxes_map = self._membox_store.get_many(box_ids)
+        memboxes = [boxes_map[bid] for bid in box_ids if bid in boxes_map]
         if not memboxes:
             return
         logger.info("DigestOverall aggregate owner=%s/%s boxes=%d", owner_type, owner_id, len(memboxes))
@@ -249,29 +251,14 @@ class DigestOverallHandler:
         return record_id
 
     def _next_version_id(self, owner_type: str, owner_id: str, scene_id: str) -> str:
-        """查同 (owner, scene_id) 最大 version_id +1。"""
-        scenes = self._memscene_store.list(filters={"owner_id": owner_id, "owner_type": owner_type, "scene_id": scene_id}, limit=500)
-        max_v = 0
-        for s in scenes:
-            payload = s.get("payload") or {}
-            v = version_num(payload.get("version_id", ""))
-            if v > max_v:
-                max_v = v
-        return str(max_v + 1)
+        """查同 (owner, scene_id) 最大 version_id +1。SQL 聚合替代 list+Python 循环。"""
+        return str(self._memscene_store.max_version(owner_type, owner_id, scene_id) + 1)
 
     def _generate_all_overview(self, owner_type: str, owner_id: str, end_time: str) -> None:
         """合并所有场景最新版本 → all 总览(scene_id="all",versioned,入版本链)。"""
-        scenes = self._memscene_store.list(filters={"owner_id": owner_id, "owner_type": owner_type}, limit=100)
-        # 取每个 scene_id 最新版本
-        by_scene: Dict[str, Dict[str, Any]] = {}
-        for s in scenes:
-            payload = s.get("payload") or {}
-            sid = payload.get("scene_id")
-            if not sid or sid == "all":
-                continue
-            existing = by_scene.get(sid)
-            if existing is None or version_num(payload.get("version_id", "")) > version_num(existing.get("version_id", "")):
-                by_scene[sid] = payload
+        # SQL 取每个 scene_id 最新版本(替代 list+Python 分组)
+        latest = self._memscene_store.latest_per_scene(owner_type, owner_id)
+        by_scene = {p["payload"].get("scene_id"): p["payload"] for p in latest}
         if not by_scene:
             return
         scenes_text = "\n\n".join(f"[{p.get('scene_name', '')}] {p.get('content', '')}" for p in by_scene.values())
