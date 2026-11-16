@@ -1,0 +1,97 @@
+"""Versioned rule definitions and row validation."""
+
+import copy
+
+import pytest
+from ksc_mem0_server.sensitive.errors import InvalidRules
+from ksc_mem0_server.sensitive.rules import (
+    DEFINITION_MAP,
+    DEFINITIONS,
+    canonical,
+    definitions,
+    fingerprint,
+    rules_revision,
+    validate_rows,
+)
+
+
+def rows():
+    return [dict(r) for r in DEFINITIONS]
+
+
+def test_definitions_match_definition_map_keys():
+    assert {r["rule_id"] for r in DEFINITIONS} == set(DEFINITION_MAP)
+
+
+def test_definitions_are_immutable_mapping_proxy():
+    for item in DEFINITIONS:
+        assert type(item).__name__ == "mappingproxy"
+
+
+def test_validate_rows_accepts_current_definitions():
+    validated = validate_rows(rows())
+    assert [r["rule_id"] for r in validated] == sorted(r["rule_id"] for r in DEFINITIONS)
+
+
+def test_validate_rows_rejects_missing_rule():
+    data = [r for r in rows() if r["rule_id"] != "S001"]
+    with pytest.raises(InvalidRules):
+        validate_rows(data)
+
+
+def test_validate_rows_rejects_duplicate_rule_id():
+    data = rows()
+    data.append(copy.deepcopy(data[0]))
+    with pytest.raises(InvalidRules):
+        validate_rows(data)
+
+
+def test_validate_rows_rejects_enabling_non_executable():
+    data = rows()
+    next(r for r in data if r["rule_id"] == "S003")["status"] = 1
+    with pytest.raises(InvalidRules):
+        validate_rows(data)
+
+
+def test_validate_rows_rejects_invalid_status():
+    data = rows()
+    next(r for r in data if r["rule_id"] == "S001")["status"] = 2
+    with pytest.raises(InvalidRules):
+        validate_rows(data)
+
+
+def test_validate_rows_rejects_changed_definition_field():
+    data = rows()
+    next(r for r in data if r["rule_id"] == "S001")["name"] = "tampered"
+    with pytest.raises(InvalidRules):
+        validate_rows(data)
+
+
+def test_fingerprint_deterministic_and_order_independent():
+    assert fingerprint({"a": 1, "b": 2}) == fingerprint({"b": 2, "a": 1})
+    assert fingerprint({"a": 1}) != fingerprint({"a": 2})
+
+
+def test_rules_revision_changes_with_status():
+    before = rules_revision(rows())
+    data = rows()
+    next(r for r in data if r["rule_id"] == "S008")["status"] = 0
+    after = rules_revision(data)
+    assert before != after
+
+
+def test_rules_revision_stable_for_same_rows():
+    assert rules_revision(rows()) == rules_revision(rows())
+
+
+def test_definitions_injects_api_credential_field_pattern_for_s006():
+    s006 = next(d for d in definitions() if d["rule_id"] == "S006.05")
+    assert s006["field_pattern"] is not None
+    # Non-S006 rules keep their json field_pattern (null for fixed rules).
+    s001 = next(d for d in definitions() if d["rule_id"] == "S001")
+    assert s001["field_pattern"] is None
+
+
+def test_canonical_rejects_nan_via_rules_module():
+    with pytest.raises(ValueError):
+        canonical({"x": float("nan")})

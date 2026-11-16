@@ -1,0 +1,292 @@
+"""Authenticated management endpoints; responses contain no raw input or SQL errors."""
+
+import asyncio
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from ksc_mem0_server.auth import get_runtime as require_product_auth
+from pydantic import BaseModel, ConfigDict, StrictInt
+
+from . import SOURCES, get_runtime
+from .errors import CommitUnknown, SensitiveConfigCommitUnknown, SensitiveError
+from .rules import fingerprint, rules_revision, validate_rows
+from .sanitizer import truncate
+
+router = APIRouter(prefix="/v1/sensitive", tags=["Sensitive"])
+
+
+class SwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: StrictInt
+
+
+class RuleUpdate(SwitchRequest):
+    rule_id: str
+
+
+async def invoke(function, *args, **kwargs):
+    try:
+        return await asyncio.to_thread(function, *args, **kwargs)
+    except CommitUnknown:
+        raise HTTPException(
+            503,
+            {
+                "code": "SENSITIVE_RULE_COMMIT_UNCERTAIN",
+                "outcome": "unknown",
+                "message": "Rule commit outcome unknown; reload to verify",
+            },
+        ) from None
+    except SensitiveConfigCommitUnknown:
+        raise HTTPException(
+            503,
+            {
+                "code": "SENSITIVE_CONFIG_COMMIT_UNCERTAIN",
+                "outcome": "unknown",
+                "message": "Configuration commit outcome unknown; reload to verify",
+            },
+        ) from None
+    except SensitiveError as error:
+        raise HTTPException(error.status, error.code) from None
+    except Exception:
+        raise HTTPException(503, "Sensitive service unavailable") from None
+
+
+def runtime():
+    try:
+        return get_runtime()
+    except SensitiveError:
+        raise HTTPException(503, "Sensitive runtime not initialized") from None
+
+
+@router.get("/config/", summary="Get sensitive filter switch")
+async def get_config(product_runtime=Depends(require_product_auth)):
+    """Read the persisted product switch; effective_* describes this process's matching cache."""
+    current = runtime()
+    return {**(await invoke(current.config.read)), "ruleset_version": current.cache.ruleset_version}
+
+
+@router.put("/config/", summary="Update sensitive filter switch")
+async def update_config(body: SwitchRequest, product_runtime=Depends(require_product_auth)):
+    """Commit the product switch before refreshing this process; other instances poll MySQL."""
+    current = runtime()
+    return await invoke(current.config.update, body.status)
+
+
+def list_rule_snapshot():
+    current = runtime()
+    # Both reads share a database transaction. Management responses must not
+    # depend on this process's potentially older business-matching caches.
+    with current.store.transaction() as cur:
+        config_entry = current.settings.store.load(current.settings.defaults, cur)["SENSITIVE_FILTER_ENABLED"]
+        config = current.config.from_entry(config_entry)
+        rows = validate_rows(current.store.load_rules(cur))
+    revision = rules_revision(rows)
+    try:
+        cached = current.cache.snapshot()
+        cache = {
+            **current.cache.describe(cached),
+            "rules_revision": cached.rules_revision,
+            "in_sync": cached.rules_revision == revision,
+        }
+    except SensitiveError:
+        cache = {"in_sync": False, "last_reload_error": "SENSITIVE_POLICY_UNAVAILABLE"}
+    return {
+        "read_source": "database",
+        "ruleset_version": current.cache.ruleset_version,
+        "rules_revision": revision,
+        "policy_version": fingerprint(
+            {
+                "status": config.status,
+                "ruleset_version": current.cache.ruleset_version,
+                "rules_revision": revision,
+            }
+        ),
+        "runtime_id": config.runtime_id,
+        "config_revision": config.config_revision,
+        "cache": cache,
+        "results": [
+            {
+                "rule_id": r["rule_id"],
+                "parent_id": r["parent_id"],
+                "name": r["name"],
+                "type": r["group_level"],
+                "status": r["status"],
+                "kind": r["kind"],
+                "executable": bool(r["executable"]),
+                "coverage": r["coverage"],
+                "description": r["description"],
+            }
+            for r in rows
+            if not r["retired"]
+        ],
+    }
+
+
+@router.get("/rules/", summary="List sensitive rules")
+async def list_rules(product_runtime=Depends(require_product_auth)):
+    """Read rules and switch from MySQL; cache is diagnostic only, not the result source."""
+    return await invoke(list_rule_snapshot)
+
+
+@router.get("/rules/{rule_id}/", summary="Get a sensitive rule")
+async def get_rule(rule_id: str, product_runtime=Depends(require_product_auth)):
+    """Read one rule from MySQL, including disabled rules; unknown IDs return 404."""
+    result = await invoke(list_rule_snapshot)
+    row = next((row for row in result.pop("results") if row["rule_id"] == rule_id), None)
+    if row is None:
+        raise HTTPException(404, "Sensitive rule not found")
+    return {**result, "rule": row}
+
+
+@router.put("/rules/", summary="Update sensitive rules status")
+async def update_rules(body: list[RuleUpdate], product_runtime=Depends(require_product_auth)):
+    return await invoke(runtime().cache.update, [r.model_dump() for r in body])
+
+
+@router.post("/cache/reload/", summary="Reload sensitive rules cache")
+async def reload_cache(product_runtime=Depends(require_product_auth)):
+    current = runtime()
+    await invoke(current.settings.reload)
+    result = await invoke(current.cache.reload)
+    return {
+        **result,
+        "runtime_id": current.config.snapshot().runtime_id,
+        "config_revision": current.config.snapshot().config_revision,
+    }
+
+
+def enum_query(value, allowed):
+    if value is None:
+        return ()
+    parts = value.split(",")
+    if not parts or any(not p or p not in allowed for p in parts):
+        raise SensitiveError("SENSITIVE_INVALID_QUERY", 400)
+    return tuple(dict.fromkeys(parts))
+
+
+def record_filters(start_date, end_date, status, source, rule_id):
+    try:
+        start = date.fromisoformat(start_date) if start_date is not None else None
+        end = date.fromisoformat(end_date) if end_date is not None else None
+        if (start and start.isoformat() != start_date) or (end and end.isoformat() != end_date):
+            raise ValueError()
+        if start and end and start > end:
+            raise ValueError()
+        end_time = datetime.combine(end + timedelta(days=1), datetime.min.time()) if end else None
+    except (ValueError, OverflowError):
+        raise SensitiveError("SENSITIVE_INVALID_DATE", 400) from None
+    rules = rule_id.split(",") if rule_id is not None else []
+    import re
+
+    if any(re.fullmatch(r"S[0-9]{3}(?:\.[0-9]{2}|\.other)?", r) is None for r in rules):
+        raise SensitiveError("SENSITIVE_INVALID_RULE_ID", 400)
+    return {
+        "start": datetime.combine(start, datetime.min.time()) if start else None,
+        "end": end_time,
+        "statuses": enum_query(status, {"FILTERED", "DESENSITIZING", "ERROR"}),
+        "sources": enum_query(source, SOURCES),
+        "rules": tuple(dict.fromkeys(rules)),
+    }
+
+
+def format_record(record, *, detail=False):
+    result = {
+        k: v
+        for k, v in record.items()
+        if not k.startswith("_") and k not in ("product_id", "sanitized_context", "related_targets", "policy_rules")
+    }
+    if isinstance(result.get("created_at"), datetime):
+        result["created_at"] = result["created_at"].replace(tzinfo=timezone.utc).isoformat()
+    result["source_label"] = SOURCES.get(record["source"], record["source"])
+    result["hit_rules"] = record.get("hit_rules") or []
+    spans = record.get("hit_spans") or []
+    context = record.get("sanitized_context")
+    if detail:
+        result["sanitized_context"] = context
+        result["hit_spans"] = spans
+        result["related_memories"] = []
+        for target in record.get("related_targets") or []:
+            availability = target_availability(target, record)
+            preview = target.get("preview") if availability == "available" else None
+            result["related_memories"].append(
+                {
+                    "memory_id": target["memory_id"],
+                    "memory_type": target["memory_type"],
+                    "availability": availability,
+                    "memory_content": preview,
+                    "memory_content_truncated": bool(target.get("preview_truncated")) if preview is not None else False,
+                    "preview_status": "available" if preview is not None else "unavailable",
+                }
+            )
+    else:
+        summary, visible, shortened = truncate(context or "", spans, 1024)
+        result.update(
+            context_summary=summary if context is not None else None,
+            hit_spans=visible,
+            context_truncated=shortened or record.get("_context_truncated", False),
+            related_memories_count=record.get("_target_count", len(record.get("related_targets") or [])),
+        )
+    return result
+
+
+def target_availability(target, record):
+    # Resolve existence only; never put live target text into the response.
+    try:
+        from ksc_mem0_server.api import main
+
+        kind, identity = target["memory_type"], target["memory_id"]
+        if kind in ("episode", "fact", "raw"):
+            value, _ = main.get_memory_instance()._resolve_store(identity)
+        elif kind == "profile":
+            value = main.PROFILE_STORE.get(identity)
+        elif kind == "summary":
+            value = main.SUMMARY_VECTOR_STORE.get(identity)
+        elif kind == "memscene":
+            value = main.MEMSCENE_STORE.get(identity)
+        elif kind == "shared":
+            value = main.SHARED_VECTOR_STORE.get(identity)
+        elif kind == "shared_rule":
+            value = main.SHARED_SPACE_STORE.get_rule(record["scope_space_id"], identity)
+        elif kind == "feedback":
+            # This store deliberately hides read failures as [], so absence is unverifiable.
+            values = main.DIGESTS_FEEDBACK_STORE.list(
+                "user" if record.get("scope_user_id") else "agent",
+                record.get("scope_user_id") or record.get("scope_agent_id"),
+            )
+            return "available" if any(r["feedback_id"] == identity for r in values) else "unavailable"
+        else:
+            return "unavailable"
+        return "available" if value is not None else "missing"
+    except Exception:
+        return "unavailable"
+
+
+@router.get("/records/", summary="List sensitive records")
+async def list_records(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status: Optional[str] = None,
+    source: Optional[str] = None,
+    rule_id: Optional[str] = None,
+    product_runtime=Depends(require_product_auth),
+):
+    def load():
+        options = record_filters(start_date, end_date, status, source, rule_id)
+        total, rows = runtime().store.list_records(page=page, page_size=page_size, **options)
+        return {"total": total, "page": page, "page_size": page_size, "items": [format_record(r) for r in rows]}
+
+    return await invoke(load)
+
+
+@router.get("/records/{record_id}/", summary="Get a sensitive record")
+async def get_record(record_id: str, product_runtime=Depends(require_product_auth)):
+    def load():
+        record = runtime().store.get_record(record_id)
+        if record is None:
+            raise SensitiveError("SENSITIVE_RECORD_NOT_FOUND", 404)
+        return format_record(record, detail=True)
+
+    return await invoke(load)
