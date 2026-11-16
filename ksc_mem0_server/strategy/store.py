@@ -77,17 +77,26 @@ class StrategyStore:
     def _bump_revision(self) -> int:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    INSERT INTO {_REVISIONS_TABLE} (feature, revision)
-                    VALUES (%s, 1)
-                    ON CONFLICT (feature) DO UPDATE SET revision = {_REVISIONS_TABLE}.revision + 1, updated_at = now()
-                    RETURNING revision
-                    """,
-                    (_REVISION_FEATURE,),
-                )
-                row = cur.fetchone()
+                rev = self._bump_revision_in_tx(cur)
             conn.commit()
+        return rev
+
+    def _bump_revision_in_tx(self, cur) -> int:
+        """在同事务 cursor 上递增版本(供 create/update/set_status/begin_delete 同事务原子调用)。
+
+        与数据写入共用一个事务,避免"先 commit 数据再单独 bump"的跨事务窗口
+        (bump 失败则数据落盘但版本不变,跨 worker 检测不到变更)。
+        """
+        cur.execute(
+            f"""
+            INSERT INTO {_REVISIONS_TABLE} (feature, revision)
+            VALUES (%s, 1)
+            ON CONFLICT (feature) DO UPDATE SET revision = {_REVISIONS_TABLE}.revision + 1, updated_at = now()
+            RETURNING revision
+            """,
+            (_REVISION_FEATURE,),
+        )
+        row = cur.fetchone()
         return row[0] if row else 0
 
     def _get_revision(self) -> int:
@@ -179,8 +188,8 @@ class StrategyStore:
                     """,
                     (sid, self.product_id, name, strategy_type, prompt, STATUS_ACTIVE),
                 )
+                self._bump_revision_in_tx(cur)
             conn.commit()
-        self._bump_revision()
         self.force_reload()
         return {"id": sid, "name": name, "strategy_type": strategy_type, "prompt": prompt, "status": STATUS_ACTIVE}
 
@@ -238,21 +247,58 @@ class StrategyStore:
                     f"UPDATE {_STRATEGY_TABLE} SET {', '.join(sets)} WHERE id = %s",
                     params,
                 )
+                self._bump_revision_in_tx(cur)
             conn.commit()
-        self._bump_revision()
         self.force_reload()
 
     def set_strategy_status(self, strategy_id: str, status: int) -> None:
+        """置策略状态。已软删(status=-1)的策略拒绝重新 enable(防复活);disable/其它状态不受限。"""
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT status FROM {_STRATEGY_TABLE} WHERE id = %s FOR UPDATE",
+                    (strategy_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    conn.rollback()
+                    return
+                current = row[0]
+                if current == STATUS_DELETED and status == STATUS_ACTIVE:
+                    conn.rollback()
+                    raise ValueError(f"strategy {strategy_id} is deleted and cannot be re-enabled")
                 cur.execute(
                     f"UPDATE {_STRATEGY_TABLE} SET status = %s, updated_at = now() WHERE id = %s",
                     (status, strategy_id),
                 )
+                self._bump_revision_in_tx(cur)
             conn.commit()
-        self._bump_revision()
         self.force_reload()
 
+    def begin_delete(self, strategy_id: str) -> bool:
+        """删除围栏:置 status=-1(不可复活) + 同事务 bump,作 cascade 清理前的 durable fence。
+
+        返回 True 表示该策略存在并已置删除意图;False 表示策略不存在。与 set_strategy_status(-1)
+        的区别:显式的删除语义,且 /enable 不可复活(防 cascade 期间被重新启用)。
+        """
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT id FROM {_STRATEGY_TABLE} WHERE id = %s AND product_id = %s FOR UPDATE",
+                    (strategy_id, self.product_id),
+                )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    return False
+                cur.execute(
+                    f"UPDATE {_STRATEGY_TABLE} SET status = %s, updated_at = now() WHERE id = %s",
+                    (STATUS_DELETED, strategy_id),
+                )
+                self._bump_revision_in_tx(cur)
+            conn.commit()
+        self.force_reload()
+        return True
+
     def delete_strategy(self, strategy_id: str) -> None:
-        """软删(status=-1)。"""
-        self.set_strategy_status(strategy_id, STATUS_DELETED)
+        """软删(status=-1),不可复活。策略不存在时静默(兼容现有 api 行为)。"""
+        self.begin_delete(strategy_id)
