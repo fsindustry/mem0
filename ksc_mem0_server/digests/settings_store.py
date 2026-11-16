@@ -66,6 +66,28 @@ class DigestsSettingsStore:
                 )
             conn.commit()
 
+    def prepend_version_chain(self, owner_type: str, owner_id: str, record_id: str) -> None:
+        """单语句原子 prepend record_id 到链首(newest-first),消除 read-modify-write 并发 lost-update 窗口。
+
+        DB 级原子:jsonb_build_array(record_id) || COALESCE(chain, '[]')。单 UPDATE 语句 PG 自动保证
+        行级原子(无显式锁),多实例并发 prepend 各自追加不丢失(对齐 mem0_3 OwnerLockMap 的多实例语义,
+        但用 DB 原子而非进程内 Lock 兜底)。
+        """
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO digests_state (owner_type, owner_id, digest_version_chain)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (owner_type, owner_id) DO UPDATE SET
+                        digest_version_chain = EXCLUDED.digest_version_chain
+                            || COALESCE(digests_state.digest_version_chain, '[]'::jsonb),
+                        updated_at = now()
+                    """,
+                    (owner_type, owner_id, Json([record_id])),
+                )
+            conn.commit()
+
     def get_version_chain(self, owner_type: str, owner_id: str) -> List[str]:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:

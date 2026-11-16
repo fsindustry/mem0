@@ -270,10 +270,8 @@ class DigestOverallHandler:
             owner_type, owner_id, "all", "总览", merged, RANGE_ALL, end_time, versioned=True, membox_count=len(by_scene)
         )
         if record_id:
-            # 入版本链(newest-first)
-            chain = self._settings_store.get_version_chain(owner_type, owner_id)
-            chain.insert(0, record_id)
-            self._settings_store.update_version_chain(owner_type, owner_id, chain)
+            # 入版本链(newest-first):单语句原子 prepend,消除 read-modify-write 并发 lost-update
+            self._settings_store.prepend_version_chain(owner_type, owner_id, record_id)
 
 
 def register_overall_handler(handler: DigestOverallHandler) -> None:

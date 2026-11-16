@@ -115,6 +115,17 @@ def test_digests_settings_store(product_pool):
     assert s.get_version_chain("user", "u1") == ["v2-id", "v1-id"]
 
 
+def test_prepend_version_chain_atomic(product_pool):
+    """S7:prepend_version_chain 单语句原子追加链首,多次 prepend 保持 newest-first 顺序。"""
+    ensure_digests_schema(product_pool)
+    s = DigestsSettingsStore(product_pool, "p1")
+    assert s.get_version_chain("user", "u1") == []
+    s.prepend_version_chain("user", "u1", "v1")
+    s.prepend_version_chain("user", "u1", "v2")
+    s.prepend_version_chain("user", "u1", "v3")
+    assert s.get_version_chain("user", "u1") == ["v3", "v2", "v1"]
+
+
 def test_digests_feedback_store(product_pool):
     ensure_digests_schema(product_pool)
     f = DigestsFeedbackStore(product_pool, "p1")
