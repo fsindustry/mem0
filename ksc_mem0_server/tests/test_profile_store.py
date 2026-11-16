@@ -90,7 +90,16 @@ def test_profile_task_store_fail_releases_lease(product_pool):
     run = ts.claim("u2", "s2")
     assert run is not None
     ts.fail(run, error="boom")
-    # 失败后租约释放,可再次 due(retry_count=1 < limit)
+    # 失败后租约释放(retry_count+1),指数退避使 next_run_at 落在未来,due 立即为空
+    assert ts.due() == []
+    # 拨回 next_run_at 模拟退避到期:行重新 due(retry_count=1 < limit,租约已释放)
+    with product_pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE profile_state SET next_run_at = now() WHERE strategy_id = %s AND user_id = %s",
+                ("s2", "u2"),
+            )
+        conn.commit()
     due = ts.due()
     assert len(due) == 1
     assert due[0]["retry_count"] == 1

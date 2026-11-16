@@ -1,27 +1,51 @@
 """ProfileTaskStore:profile_change_events / profile_review_runs / profile_state 的租约与事件流。
 
-迁移自参考库 profile/task_store.py(MySQL→PG,去后缀)。核心事件+租约机制:
-  - register:登记事件(PENDING,generation NULL)
-  - ready:分配 generation + state.requested_generation+1 + 置 READY
-  - due:查待处理(state.requested>processed AND retry<limit AND 租约空闲)
-  - claim:领租约(INSERT run + UPDATE state lease),返回 run(含 inputs/target_generation)
-  - heartbeat:续租约
-  - materialize:写候选 manifest
-  - publish:落盘成功(state.version+1, processed=target, lease 释放, events ACKED)
-  - fail:失败(state 租约释放, retry+1, run FAILED)
-GC / retired_legacy 等留 P1b-3。
+迁移自参考库 profile/task_store.py(MySQL→PG,去后缀)。K=(user_id, strategy_id)。
+claim 接收 (user, strategy) 单策略(summary 是多策略列表),profile 有 version 列(summary 无)。
+
+租约安全(对齐参考库 mem0_3 + B1 summary 模式):
+  - register:确定性 event_id=sha256(user,strategy,operation)、input_hash=sha256(canonical inputs),
+    (user,strategy,operation) 唯一约束下幂等(一致则返回既有 event_id,不一致则抛错);input 体积上限 4MiB;
+    user/strategy/operation 长度校验;deleted scope 守卫(已删则抛 ScopeDeleted)。
+  - claim:FOR UPDATE 后重检 deleted/retry/next_run_at/lease_until,不符则 rollback 返回 None;
+    接管时把该 (user,strategy) 已有 CLAIMED/MATERIALIZED/VECTOR_READY run 置 ABORTED;
+    lease_epoch 从该 (user,strategy) 现有 lease_epoch +1(单调,替墙钟)。
+  - heartbeat:UPDATE 加 lease_token+lease_epoch+lease_until>now+deleted=0,rowcount!=1 抛 LeaseLost。
+  - materialize:UPDATE 加 lease_token+lease_epoch+status='CLAIMED',rowcount!=1 抛 LeaseLost。
+  - publish:FOR UPDATE 重检双发(PUBLISHED/NOOP 直接返回)+ lease_token+lease_epoch+from_generation
+    +active_snapshot 基线校验;SUPERSEDE 旧 active_snapshot_id 对应的 PUBLISHED run。
+  - due:WHERE 加 next_run_at<=now() 退避;fail:next_run_at 指数退避。
+  - invalidate/pointers/resume + GC 基础设施(deleted_snapshots/retired_legacy/gc_candidates/gc_done)。
 """
 
+import hashlib
+import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from psycopg.types.json import Json
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_STRATEGY = "default"
+
+class ScopeDeleted(ValueError):
+    """显式删除的画像 scope;resume 前新输入被忽略。"""
+
+
+class LeaseLost(RuntimeError):
+    """该 attempt 不再持有 publish/heartbeat 所有权。"""
+
+
+def encode(value: Any) -> str:
+    """稳定序列化:排序键、紧凑分隔,用于确定性摘要。"""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def digest(value: Any) -> str:
+    """sha256(canonical(value)) 的十六进制摘要,作为确定性 event_id / input_hash。"""
+    return hashlib.sha256(encode(value).encode("utf-8")).hexdigest()
 
 
 class ProfileTaskStore:
@@ -45,21 +69,51 @@ class ProfileTaskStore:
         ready: bool = False,
         event_type: str = "INPUT_CHANGE",
     ) -> str:
-        event_id = str(uuid.uuid4())
-        status = "READY" if ready else "PENDING"
-        input_hash = str(hash(str(inputs)))  # 轻量哈希,参考库用更稳哈希;P1b-3 可换
+        if not user or len(user) > 64 or not strategy or len(strategy) > 128 or not operation or len(operation) > 64:
+            raise ValueError("Invalid profile user/strategy/operation")
+        body = encode(inputs)
+        if len(body.encode("utf-8")) > 4 * 1024 * 1024:
+            raise ValueError("Profile input event exceeds 4 MiB; split before registration")
+        event_id = digest([user, strategy, operation])
+        input_hash = digest(inputs)
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO profile_state (strategy_id, user_id) VALUES (%s, %s) "
+                    "ON CONFLICT (strategy_id, user_id) DO NOTHING",
+                    (strategy, user),
+                )
+                cur.execute(
+                    "SELECT deleted FROM profile_state WHERE strategy_id = %s AND user_id = %s FOR UPDATE",
+                    (strategy, user),
+                )
+                st = cur.fetchone()
+                if st is not None and st[0]:
+                    conn.rollback()
+                    raise ScopeDeleted("Profile scope is deleted; explicit resume is required")
+                status = "READY" if ready else "PENDING"
                 cur.execute(
                     """
                     INSERT INTO profile_change_events
                     (event_id, operation_id, user_id, strategy_id, event_type, status, input_snapshot, input_hash)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (user_id, strategy_id, operation_id) DO NOTHING
                     """,
                     (event_id, operation, user, strategy, event_type, status, Json(inputs), input_hash),
                 )
+                inserted = cur.rowcount == 1
+                if not inserted:
+                    cur.execute(
+                        "SELECT input_hash FROM profile_change_events "
+                        "WHERE user_id = %s AND strategy_id = %s AND operation_id = %s",
+                        (user, strategy, operation),
+                    )
+                    existing = cur.fetchone()
+                    if existing is None or existing[0] != input_hash:
+                        conn.rollback()
+                        raise ValueError("Idempotency key reused with different input")
             conn.commit()
-        if ready:
+        if inserted and ready:
             self.ready(event_id)
         return event_id
 
@@ -76,11 +130,17 @@ class ProfileTaskStore:
                     raise ValueError(f"event not found: {event_id}")
                 user, strategy = row
                 cur.execute(
-                    "SELECT COALESCE(requested_generation, 0) FROM profile_state WHERE strategy_id = %s AND user_id = %s",
+                    "SELECT COALESCE(requested_generation, 0), deleted FROM profile_state "
+                    "WHERE strategy_id = %s AND user_id = %s FOR UPDATE",
                     (strategy, user),
                 )
                 r = cur.fetchone()
-                gen = (r[0] if r else 0) + 1
+                requested = r[0] if r else 0
+                deleted = bool(r[1]) if r else False
+                if deleted:
+                    conn.commit()
+                    return requested
+                gen = requested + 1
                 cur.execute(
                     """
                     INSERT INTO profile_state (strategy_id, user_id, requested_generation)
@@ -103,7 +163,7 @@ class ProfileTaskStore:
 
     # --- 到期查询 ---
     def due(self, limit: int = 100) -> List[Dict[str, Any]]:
-        """查待处理:(requested>processed) AND retry<limit AND 租约空闲(无或过期)AND not deleted。"""
+        """查待处理:(requested>processed) AND retry<limit AND 租约空闲 AND 退避到期 AND not deleted。"""
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -113,6 +173,7 @@ class ProfileTaskStore:
                     WHERE deleted = 0
                       AND retry_count < %s
                       AND requested_generation > processed_generation
+                      AND next_run_at <= now()
                       AND (lease_until IS NULL OR lease_until <= now())
                     ORDER BY next_run_at ASC
                     LIMIT %s
@@ -133,15 +194,15 @@ class ProfileTaskStore:
 
     # --- 领租约 ---
     def claim(self, user: str, strategy: str) -> Optional[Dict[str, Any]]:
-        """领取租约:从最新 READY event 取 inputs,INSERT run,UPDATE state lease。"""
+        """领取租约:FOR UPDATE 重检后,从最新 READY event 取 inputs,INSERT run,UPDATE state lease。"""
         review_id = str(uuid.uuid4())
         lease_token = str(uuid.uuid4())
-        now = self._now()
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT version, processed_generation, requested_generation, active_snapshot_id
+                    SELECT version, processed_generation, requested_generation, active_snapshot_id,
+                           lease_epoch, deleted, retry_count, next_run_at, lease_until, now() AS db_now
                     FROM profile_state WHERE strategy_id = %s AND user_id = %s FOR UPDATE
                     """,
                     (strategy, user),
@@ -150,8 +211,15 @@ class ProfileTaskStore:
                 if st is None:
                     conn.rollback()
                     return None
-                base_version, processed, requested, base_snapshot = st
-                if requested <= processed:
+                (base_version, processed, requested, base_snapshot, lease_epoch,
+                 deleted, retry_count, next_run_at, lease_until, db_now) = st
+                if (
+                    deleted
+                    or retry_count >= self.retry_limit
+                    or requested <= processed
+                    or (next_run_at is not None and next_run_at > db_now)
+                    or (lease_until is not None and lease_until > db_now)
+                ):
                     conn.rollback()
                     return None
                 # 取该 generation 范围内 READY 事件的 inputs 聚合
@@ -173,7 +241,16 @@ class ProfileTaskStore:
                     elif snap is not None:
                         inputs.append(snap)
                 input_manifest = {"events": [r[0] for r in ev_rows], "inputs": inputs}
-                lease_epoch = int(now.timestamp())
+                epoch = (lease_epoch or 0) + 1
+                # 接管:abort 该 (user,strategy) 已有 CLAIMED/MATERIALIZED/VECTOR_READY run
+                cur.execute(
+                    """
+                    UPDATE profile_review_runs SET status = 'ABORTED', retired_at = now()
+                    WHERE user_id = %s AND strategy_id = %s
+                      AND status IN ('CLAIMED', 'MATERIALIZED', 'VECTOR_READY')
+                    """,
+                    (user, strategy),
+                )
                 cur.execute(
                     """
                     INSERT INTO profile_review_runs
@@ -183,17 +260,18 @@ class ProfileTaskStore:
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'CLAIMED')
                     """,
                     (
-                        review_id, user, strategy, lease_token, lease_epoch, base_version,
+                        review_id, user, strategy, lease_token, epoch, base_version,
                         base_snapshot, processed, requested, Json({}), Json(input_manifest),
                     ),
                 )
                 cur.execute(
                     """
                     UPDATE profile_state
-                    SET lease_token = %s, lease_epoch = %s, lease_until = %s
+                    SET lease_token = %s, lease_epoch = %s,
+                        lease_until = now() + make_interval(secs => %s)
                     WHERE strategy_id = %s AND user_id = %s
                     """,
-                    (lease_token, lease_epoch, now + timedelta(seconds=self.lease_seconds), strategy, user),
+                    (lease_token, epoch, self.lease_seconds, strategy, user),
                 )
             conn.commit()
         return {
@@ -201,7 +279,7 @@ class ProfileTaskStore:
             "user_id": user,
             "strategy_id": strategy,
             "lease_token": lease_token,
-            "lease_epoch": lease_epoch,
+            "lease_epoch": epoch,
             "base_version": base_version,
             "base_snapshot_id": base_snapshot,
             "from_generation": processed,
@@ -215,10 +293,14 @@ class ProfileTaskStore:
                 cur.execute(
                     """
                     UPDATE profile_state SET lease_until = now() + make_interval(secs => %s)
-                    WHERE strategy_id = %s AND user_id = %s AND lease_token = %s
+                    WHERE strategy_id = %s AND user_id = %s AND lease_token = %s AND lease_epoch = %s
+                      AND lease_until > now() AND deleted = 0
                     """,
-                    (self.lease_seconds, run["strategy_id"], run["user_id"], run["lease_token"]),
+                    (self.lease_seconds, run["strategy_id"], run["user_id"], run["lease_token"], run["lease_epoch"]),
                 )
+                if cur.rowcount != 1:
+                    conn.rollback()
+                    raise LeaseLost("Profile lease expired or replaced")
             conn.commit()
 
     def materialize(self, run: Dict[str, Any], manifest: Dict[str, Any]) -> None:
@@ -226,19 +308,56 @@ class ProfileTaskStore:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    UPDATE profile_review_runs
-                    SET status = 'MATERIALIZED', candidate_manifest = %s
-                    WHERE review_id = %s
+                    UPDATE profile_review_runs SET status = 'MATERIALIZED', candidate_manifest = %s
+                    WHERE review_id = %s AND lease_token = %s AND lease_epoch = %s AND status = 'CLAIMED'
                     """,
-                    (Json(manifest), run["review_id"]),
+                    (Json(manifest), run["review_id"], run["lease_token"], run["lease_epoch"]),
                 )
+                if cur.rowcount != 1:
+                    conn.rollback()
+                    raise LeaseLost("Candidate already frozen or retired")
             conn.commit()
 
     def publish(self, run: Dict[str, Any], noop: bool = False) -> None:
         """落盘成功:state.version+1(非 noop), processed=target, active_snapshot_id=review_id, 租约释放;events ACKED。"""
-        snapshot_id = run["review_id"]
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT active_snapshot_id, processed_generation, deleted, lease_token, lease_epoch
+                    FROM profile_state WHERE strategy_id = %s AND user_id = %s FOR UPDATE
+                    """,
+                    (run["strategy_id"], run["user_id"]),
+                )
+                st = cur.fetchone()
+                if st is None:
+                    conn.rollback()
+                    return
+                active_snapshot, processed, deleted, ltoken, lepoch = st
+                cur.execute(
+                    "SELECT status FROM profile_review_runs WHERE review_id = %s FOR UPDATE",
+                    (run["review_id"],),
+                )
+                attempt = cur.fetchone()
+                if attempt and attempt[0] in ("PUBLISHED", "NOOP"):
+                    conn.commit()
+                    return
+                if (
+                    deleted
+                    or ltoken != run["lease_token"]
+                    or lepoch != run["lease_epoch"]
+                    or processed != run["from_generation"]
+                    or active_snapshot != run["base_snapshot_id"]
+                ):
+                    conn.rollback()
+                    raise LeaseLost("Profile publication ownership lost")
+                if not noop and active_snapshot and active_snapshot != run["review_id"]:
+                    cur.execute(
+                        "UPDATE profile_review_runs SET status = 'SUPERSEDED', retired_at = now() "
+                        "WHERE review_id = %s AND status = 'PUBLISHED'",
+                        (active_snapshot,),
+                    )
+                new_snapshot = active_snapshot if noop else run["review_id"]
                 cur.execute(
                     """
                     UPDATE profile_state
@@ -248,23 +367,19 @@ class ProfileTaskStore:
                         lease_token = NULL, lease_until = NULL, lease_epoch = 0,
                         next_run_at = now(), retry_count = 0, last_error = NULL
                     WHERE strategy_id = %s AND user_id = %s
-                      AND lease_token = %s AND processed_generation = %s
                     """,
-                    (
-                        noop, snapshot_id, run["target_generation"],
-                        run["strategy_id"], run["user_id"], run["lease_token"], run["from_generation"],
-                    ),
+                    (noop, new_snapshot, run["target_generation"], run["strategy_id"], run["user_id"]),
                 )
                 cur.execute(
                     """
                     UPDATE profile_change_events SET status = 'ACKED'
-                    WHERE user_id = %s AND strategy_id = %s AND generation <= %s
+                    WHERE user_id = %s AND strategy_id = %s AND status = 'READY' AND generation <= %s
                     """,
                     (run["user_id"], run["strategy_id"], run["target_generation"]),
                 )
                 cur.execute(
-                    "UPDATE profile_review_runs SET status = 'PUBLISHED' WHERE review_id = %s",
-                    (run["review_id"],),
+                    "UPDATE profile_review_runs SET status = %s WHERE review_id = %s",
+                    ("NOOP" if noop else "PUBLISHED", run["review_id"]),
                 )
             conn.commit()
 
@@ -276,13 +391,14 @@ class ProfileTaskStore:
                     UPDATE profile_state
                     SET lease_token = NULL, lease_until = NULL, lease_epoch = 0,
                         retry_count = retry_count + 1, last_error = %s,
-                        next_run_at = now() + make_interval(secs => 60)
-                    WHERE strategy_id = %s AND user_id = %s AND lease_token = %s
+                        next_run_at = now() + make_interval(secs => LEAST(3600, 60 * (2 ^ LEAST(retry_count, 10))))
+                    WHERE strategy_id = %s AND user_id = %s AND lease_token = %s AND lease_epoch = %s
                     """,
-                    (error[:1000], run["strategy_id"], run["user_id"], run["lease_token"]),
+                    (error[:1000], run["strategy_id"], run["user_id"], run["lease_token"], run["lease_epoch"]),
                 )
                 cur.execute(
-                    "UPDATE profile_review_runs SET status = 'FAILED', retired_at = now() WHERE review_id = %s",
+                    "UPDATE profile_review_runs SET status = 'ABORTED', retired_at = now() "
+                    "WHERE review_id = %s AND status NOT IN ('PUBLISHED', 'NOOP')",
                     (run["review_id"],),
                 )
             conn.commit()
@@ -294,4 +410,141 @@ class ProfileTaskStore:
                     "SELECT status FROM profile_review_runs WHERE review_id = %s", (review_id,)
                 )
                 row = cur.fetchone()
-        return bool(row and row[0] == "PUBLISHED")
+        return bool(row and row[0] in ("PUBLISHED", "NOOP"))
+
+    # --- scope 生命周期 & GC(独立新增,现有测试不调用) ---
+
+    def invalidate(self, user: str, strategy: str) -> None:
+        """置 profile_state.deleted=1、lease_epoch+1,取消 READY 事件,abort 在途 run。供 delete_scope 用。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM profile_state WHERE strategy_id = %s AND user_id = %s FOR UPDATE",
+                    (strategy, user),
+                )
+                if cur.fetchone() is None:
+                    conn.commit()
+                    return
+                cur.execute(
+                    "UPDATE profile_state SET deleted = 1, lease_epoch = lease_epoch + 1, "
+                    "lease_token = NULL, lease_until = NULL WHERE strategy_id = %s AND user_id = %s",
+                    (strategy, user),
+                )
+                cur.execute(
+                    "UPDATE profile_change_events SET status = 'CANCELLED' "
+                    "WHERE user_id = %s AND strategy_id = %s AND status <> 'ACKED'",
+                    (user, strategy),
+                )
+                cur.execute(
+                    "UPDATE profile_review_runs SET status = 'ABORTED', retired_at = now() "
+                    "WHERE user_id = %s AND strategy_id = %s AND status NOT IN ('GC_PENDING', 'GC_DONE')",
+                    (user, strategy),
+                )
+            conn.commit()
+
+    def pointers(self, user: str, strategy: str) -> Dict[str, Any]:
+        """返回 (user,strategy) 当前指针:active_snapshot_id / processed_generation / deleted 等。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT active_snapshot_id, processed_generation, requested_generation, "
+                    "deleted, lease_epoch, migration_state "
+                    "FROM profile_state WHERE strategy_id = %s AND user_id = %s",
+                    (strategy, user),
+                )
+                r = cur.fetchone()
+        if r is None:
+            return {
+                "active_snapshot_id": None,
+                "processed_generation": 0,
+                "requested_generation": 0,
+                "deleted": 0,
+                "lease_epoch": 0,
+                "migration_state": "LEGACY",
+            }
+        return {
+            "active_snapshot_id": r[0],
+            "processed_generation": r[1],
+            "requested_generation": r[2],
+            "deleted": r[3],
+            "lease_epoch": r[4],
+            "migration_state": r[5],
+        }
+
+    def resume(self, user: str, strategy: str) -> None:
+        """清当前会话 deleted(不动 user 级墓碑),lease_epoch+1 令旧租约失效。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT deleted FROM profile_state WHERE strategy_id = %s AND user_id = %s FOR UPDATE",
+                    (strategy, user),
+                )
+                if cur.fetchone() is None:
+                    conn.commit()
+                    return
+                cur.execute(
+                    "UPDATE profile_state SET deleted = 0, lease_epoch = lease_epoch + 1, "
+                    "lease_token = NULL, lease_until = NULL, retry_count = 0, next_run_at = now() "
+                    "WHERE strategy_id = %s AND user_id = %s AND deleted = 1",
+                    (strategy, user),
+                )
+            conn.commit()
+
+    def deleted_snapshots(self, user: str, strategy: str) -> List[str]:
+        """返回该 (user,strategy) 下 ABORTED/GC_PENDING/GC_DONE 的 review_id,供 delete_scope 回收向量。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT review_id FROM profile_review_runs "
+                    "WHERE user_id = %s AND strategy_id = %s AND status IN ('ABORTED', 'GC_PENDING', 'GC_DONE')",
+                    (user, strategy),
+                )
+                return [r[0] for r in cur.fetchall()]
+
+    def retired_legacy(self, retention_seconds: int) -> List[tuple]:
+        """migration_state='SNAPSHOT' 且 legacy_retired_at 早于 retention 的 (user,strategy) 列表。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT user_id, strategy_id FROM profile_state WHERE migration_state = 'SNAPSHOT' "
+                    "AND legacy_retired_at < now() - make_interval(secs => %s)",
+                    (max(300, int(retention_seconds)),),
+                )
+                return cur.fetchall()
+
+    def gc_candidates(self, retention_seconds: int) -> List[str]:
+        """挑出 retired 早于 retention 的终态 run,标记 GC_PENDING(原子),返回 review_id 列表。
+
+        PUBLISHED run 永不入选;墓碑(含 GC_DONE)保留并反复复检,捕获任意迟到的外部写。
+        """
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT review_id FROM profile_review_runs
+                    WHERE status IN ('ABORTED', 'SUPERSEDED', 'NOOP', 'GC_PENDING', 'GC_DONE')
+                      AND retired_at < now() - make_interval(secs => %s)
+                    ORDER BY gc_checked_at, review_id LIMIT 100
+                    """,
+                    (max(300, int(retention_seconds)),),
+                )
+                ids = [r[0] for r in cur.fetchall()]
+                for rid in ids:
+                    cur.execute(
+                        "UPDATE profile_review_runs SET status = 'GC_PENDING', gc_checked_at = now() "
+                        "WHERE review_id = %s AND status IN ('ABORTED', 'SUPERSEDED', 'NOOP', 'GC_PENDING', 'GC_DONE')",
+                        (rid,),
+                    )
+            conn.commit()
+        return ids
+
+    def gc_done(self, review_id: str) -> None:
+        """GC 完成后置 GC_DONE 并清空大字段(candidate_manifest / input_manifest)。"""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE profile_review_runs SET status = 'GC_DONE', candidate_manifest = NULL, "
+                    "input_manifest = '[]' WHERE review_id = %s AND status = 'GC_PENDING'",
+                    (review_id,),
+                )
+            conn.commit()
