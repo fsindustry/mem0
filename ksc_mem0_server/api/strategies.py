@@ -36,6 +36,10 @@ def list_strategy_types():
 def create_strategy(req: StrategyCreateRequest, runtime: ProductRuntime = Depends(get_runtime)):
     if req.strategy_type not in ("profile", "fact", "summary", "global"):
         raise HTTPException(status_code=400, detail="Invalid strategy_type")
+    # 策略名称/prompt 写入前脱敏(防用户在 prompt 中输入敏感信息)
+    from ..sensitive.ingress import filter_model
+
+    req, _ = filter_model(req, ["name", "prompt"], source="strategy_create", scope={}, runtime=runtime)
     return runtime.strategy_store.create_strategy(req.name, req.strategy_type, req.prompt)
 
 
@@ -60,6 +64,10 @@ def get_strategy(strategy_id: str, runtime: ProductRuntime = Depends(get_runtime
 def update_strategy(strategy_id: str, req: StrategyUpdateRequest, runtime: ProductRuntime = Depends(get_runtime)):
     if runtime.strategy_store.get_strategy(strategy_id) is None:
         raise HTTPException(status_code=404, detail="Strategy not found")
+    # 策略名称/prompt 修改前脱敏
+    from ..sensitive.ingress import filter_model
+
+    req, _ = filter_model(req, ["name", "prompt"], source="strategy_update", scope={}, runtime=runtime)
     runtime.strategy_store.update_strategy(strategy_id, name=req.name, prompt=req.prompt)
     return runtime.strategy_store.get_strategy(strategy_id)
 

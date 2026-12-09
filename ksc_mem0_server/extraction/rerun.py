@@ -100,6 +100,19 @@ class ExtractionRerunner:
         )
 
         pipeline = ExtractionPipeline(memory)
+
+        # 新 Episode 内部保留了 record ID;旧/未过滤 Episode 跳过关联恢复(不扫描历史记录)。
+        # 恢复 ContextVar 后,pipeline 内 _persist_episode/_persist_facts 的 observe_targets
+        # 会把重跑产出的 episode/facts 关联到原脱敏记录。
+        record_id = episode_payload.get("sensitive_record_id")
+        if isinstance(record_id, str) and record_id:
+            from ..sensitive.observer import restore_observation
+
+            with restore_observation("record_id", record_id):
+                if strategy_id == ALL_STRATEGIES_ID:
+                    return self._rerun_all_strategies(pipeline, ctx)
+                return self._rerun_single_strategy(pipeline, ctx, strategy_id)
+
         if strategy_id == ALL_STRATEGIES_ID:
             return self._rerun_all_strategies(pipeline, ctx)
         return self._rerun_single_strategy(pipeline, ctx, strategy_id)

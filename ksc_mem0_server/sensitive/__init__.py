@@ -31,6 +31,12 @@ SOURCES = {
     "shared_update": "修改共享记忆",
     "digest_generate": "手动生成场景",
     "digest_trigger": "重跑场景",
+    "strategy_create": "新增提取策略",
+    "strategy_update": "修改提取策略",
+    "strategy_test": "测试提取策略",
+    "space_create": "创建共享空间",
+    "space_rename": "修改共享空间名称",
+    "space_strategy": "修改共享提取策略",
 }
 
 

@@ -62,7 +62,12 @@ def _require_space(store, space_id: str) -> dict:
 @router.post("", summary="Create a shared space")
 def create_space(req: SpaceCreateRequest, runtime: ProductRuntime = Depends(get_runtime)):
     from ..shared_space import DuplicateSpaceNameError
+    from ..sensitive.ingress import filter_model
 
+    # 空间名称/实例名/提取策略写入前脱敏
+    req, _ = filter_model(
+        req, ["name", "instance_name", "extract_prompt"], source="space_create", scope={}, runtime=runtime
+    )
     try:
         space = runtime.shared_space_store.create_space(
             req.name, req.instance_id, req.instance_name, req.extract_enabled, req.extract_prompt, req.token_threshold
@@ -86,6 +91,10 @@ def get_space(space_id: str, runtime: ProductRuntime = Depends(get_runtime)):
 @router.put("/{space_id}/name", summary="Rename space")
 def rename_space(space_id: str, req: SpaceNameUpdate, runtime: ProductRuntime = Depends(get_runtime)):
     _require_space(runtime.shared_space_store, space_id)
+    from ..sensitive.ingress import filter_model
+
+    # 空间名称修改前脱敏
+    req, _ = filter_model(req, ["name"], source="space_rename", scope={"space_id": space_id}, runtime=runtime)
     runtime.shared_space_store.update_name(space_id, req.name)
     return runtime.shared_space_store.get_space(space_id)
 
@@ -93,6 +102,10 @@ def rename_space(space_id: str, req: SpaceNameUpdate, runtime: ProductRuntime = 
 @router.put("/{space_id}/prompt", summary="Update extract prompt")
 def update_prompt(space_id: str, req: SpacePromptUpdate, runtime: ProductRuntime = Depends(get_runtime)):
     _require_space(runtime.shared_space_store, space_id)
+    from ..sensitive.ingress import filter_model
+
+    # 提取策略修改前脱敏
+    req, _ = filter_model(req, ["extract_prompt"], source="space_strategy", scope={"space_id": space_id}, runtime=runtime)
     runtime.shared_space_store.update_prompt(space_id, req.extract_prompt)
     return runtime.shared_space_store.get_space(space_id)
 

@@ -42,6 +42,7 @@ CORE_AND_PROMOTED_KEYS = frozenset(
         "data", "text", "hash", "md5", "created_at", "updated_at", "id",
         "attributed_to", "memory_type",
         "episode_id",
+        "sensitive_record_id",
         "strategy_id", "strategy_type", "strategy_name",
         "text_lemmatized",
         "raw_input",
@@ -391,9 +392,18 @@ class _KscMemoryMixin:
         payload["hash"] = hashlib.md5(text.encode()).hexdigest()
         payload["md5"] = payload["hash"]
         payload["memory_type"] = memory_type
+        # Server-owned association, never caller-provided metadata or a field
+        # inherited by derived Facts. Updates bind their current input.
+        payload.pop("sensitive_record_id", None)
         # Server-owned Episode creation provenance; never inherit it into Facts
         # or accept a caller's claim about how the Episode was generated.
         payload.pop("episode_infer", None)
+        if memory_type == "episode":
+            from ..sensitive.observer import current_observation
+
+            observer = current_observation()
+            if observer is not None:
+                payload["sensitive_record_id"] = observer.record_id
         if "created_at" not in payload:
             payload["created_at"] = datetime.now(timezone.utc).isoformat()
         payload["updated_at"] = payload["created_at"]
@@ -455,6 +465,11 @@ class _KscMemoryMixin:
             except Exception:
                 logger.exception("Failed to roll back episode after history failure: %s", episode_id)
             raise RuntimeError(f"Failed to persist episode history {episode_id}") from e
+
+        # 关联 Episode 到当前脱敏记录(若有):补偿重跑时通过 restore_observation 恢复 ContextVar。
+        from ..sensitive.observer import observe_targets
+
+        observe_targets([{"memory_id": episode_id, "memory_type": "episode", "text": episode_text}])
 
         return episode_id, episode_text
 
@@ -555,6 +570,18 @@ class _KscMemoryMixin:
                         )
                     except Exception as e:
                         logger.error("Failed to add history for %s: %s", hr["memory_id"], e)
+
+        # 关联已持久化 facts 到当前脱敏记录(若有):补偿重跑时恢复 ContextVar 后此处关联。
+        if persisted_ids:
+            from ..sensitive.observer import observe_targets
+
+            observe_targets(
+                [
+                    {"memory_id": r[0], "memory_type": "fact", "text": r[1]}
+                    for r in records
+                    if r[0] in persisted_ids
+                ]
+            )
 
         if persist_errors:
             failed_ids = ",".join(mid for mid, _ in persist_errors)

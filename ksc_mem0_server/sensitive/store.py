@@ -21,7 +21,7 @@ import psycopg
 from ksc_mem0_server.runtime_settings import validate_product_id
 
 from .errors import CommitUnknown, SensitiveError
-from .rules import DEFINITIONS, canonical, record_rule_ids, validate_rows
+from .rules import DEFINITION_MAP, DEFINITIONS, canonical, record_rule_ids, validate_rows
 from .schema import COLUMNS, check_schema, schema_sql
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,8 @@ class SensitiveStore:
                     raise
 
     def _seed_rules(self):
-        # 仅对全空的新表种入;部分/不兼容的规则集是错误。
+        # 镜像拥有定义;SQL 拥有状态。仅在启动时同步,周期 reload / 规则管理请求不同步。
+        synchronized = []
         with self.transaction() as cur:
             rows = self.load_rules(cur, lock=True)
             if not rows:
@@ -105,9 +106,36 @@ class SensitiveStore:
                         tuple(item.values()),
                     )
                 rows = self.load_rules(cur, lock=True)
+            else:
+                immutable = {
+                    rid: {k: v for k, v in definition.items() if k not in ("status", "retired")}
+                    for rid, definition in DEFINITION_MAP.items()
+                }
+                # 写入前校验 prospective 完整策略:缺失/未知 active 规则与非法状态仍失败;
+                # 定义刷新不得静默重置运维选择(status/retired 保留)。
+                validate_rows([{**row, **immutable.get(row["rule_id"], {})} for row in rows])
+                for row in rows:
+                    definition = immutable.get(row["rule_id"])
+                    if definition is None or all(row.get(k) == v for k, v in definition.items()):
+                        continue
+                    names = [k for k in definition if k != "rule_id"]
+                    cur.execute(
+                        f"UPDATE {self.rules} SET "
+                        + ",".join(f"{k} = %s" for k in names)
+                        + " WHERE rule_id = %s AND product_id = %s",
+                        tuple(definition[k] for k in names) + (row["rule_id"], self.product_id),
+                    )
+                    synchronized.append(row["rule_id"])
+                rows = self.load_rules(cur, lock=True)
             validate_rows(rows)
             for table, columns in zip((self.rules, self.records), COLUMNS):
                 cur.execute(f"SELECT {','.join(columns)} FROM {table} LIMIT 0")
+        if synchronized:
+            logger.info(
+                "Synchronized sensitive rule definitions at startup: product_id=%s rule_ids=%s",
+                self.product_id,
+                synchronized,
+            )
 
     def load_rules(self, cursor=None, *, lock=False):
         if cursor is None:
@@ -185,9 +213,15 @@ class SensitiveStore:
             return decode_record(rows[0]) if rows else None
 
     def observe(self, record_id, targets):
+        # Normalize the incoming batch before taking the record lock. Existing
+        # snapshots remain authoritative, including deliberately omitted ones.
+        incoming = {}
+        for target in targets:
+            incoming.setdefault((target["memory_type"], target["memory_id"]), dict(target))
         with self.transaction() as cur:
             cur.execute(
-                f"SELECT related_targets FROM {self.records} WHERE record_id = %s AND product_id = %s FOR UPDATE",
+                f"SELECT related_targets, association_status FROM {self.records} "
+                "WHERE record_id = %s AND product_id = %s FOR UPDATE",
                 (record_id, self.product_id),
             )
             rows = fetch_all(cur)
@@ -196,11 +230,18 @@ class SensitiveStore:
             prior = rows[0]["related_targets"]
             prior = json.loads(prior) if isinstance(prior, (str, bytes)) else prior or []
             keys = {(t["memory_type"], t["memory_id"]) for t in prior}
+            additions = [target for key, target in incoming.items() if key not in keys]
+            if not additions:
+                # 无新增:仅当状态未对齐或 targets 缺失时补一次,避免冗余写。
+                if rows[0]["association_status"] != "OBSERVED" or rows[0]["related_targets"] is None:
+                    cur.execute(
+                        f"UPDATE {self.records} SET related_targets = %s::jsonb, association_status = 'OBSERVED' "
+                        f"WHERE record_id = %s AND product_id = %s",
+                        (canonical(prior), record_id, self.product_id),
+                    )
+                return
             budget = sum(len((t.get("preview") or "").encode()) for t in prior)
-            for target in targets:
-                key = (target["memory_type"], target["memory_id"])
-                if key in keys:
-                    continue
+            for target in additions:
                 target = dict(target)
                 size = len((target.get("preview") or "").encode())
                 if budget + size > 64 * 1024:
@@ -208,7 +249,6 @@ class SensitiveStore:
                 else:
                     budget += size
                 prior.append(target)
-                keys.add(key)
             encoded = canonical(prior)
             if len(encoded.encode()) > 4 * 1024 * 1024:
                 return  # 可选关联必须保持有界。
