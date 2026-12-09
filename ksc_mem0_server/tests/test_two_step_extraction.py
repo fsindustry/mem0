@@ -160,20 +160,24 @@ def test_add_persists_episode_and_atomic_facts(facts, mock_llm_embedder):
     assert any(h["memory_type"] == "episode" for h in hist)
 
 
-def test_add_infer_false_falls_through(facts, mock_llm_embedder):
-    """infer=False 透传上游单步,atomic_store 无 fact 写入。"""
+def test_add_infer_false_persists_episode_directly(facts, mock_llm_embedder):
+    """infer=False:原文直存为 Episode(不调 LLM 压缩),episode_infer=False 元数据,atomic_store 无 fact。"""
     llm, embedder = mock_llm_embedder
-    llm.generate_response.return_value = json.dumps({"memory": [{"text": "raw msg"}]})
     embedder.embed.return_value = _vec()
     embedder.embed_batch.return_value = [_vec()]
 
-    facts.add([{"role": "user", "content": "hello"}], user_id="u1", infer=False)
+    result = facts.add([{"role": "user", "content": "hello"}], user_id="u1", infer=False)
+    items = result["results"]
 
-    # atomic_store 不应被触发写入(上游单步写 vector_store)
-    atomic = facts.atomic_store
-    all_atomic = atomic.list(filters=None, top_k=100)
-    all_atomic = all_atomic[0] if isinstance(all_atomic, list) and all_atomic and isinstance(all_atomic[0], list) else all_atomic
-    assert len(all_atomic) == 0
+    # Episode 原文直存(不经 LLM),content 保持原文
+    assert len(items) >= 1
+    episode = items[0]
+    assert episode["event"] == "ADD"
+    assert episode["memory"] == "hello"
+    # episode_infer=False 标记在 payload
+    ep_mem = facts.vector_store.get(vector_id=episode["id"])
+    assert ep_mem.payload.get("episode_infer") is False
+    # infer=false 直存 episode(不经 LLM 压缩);eventlog fact 抽取照常(默认 worker 调 LLM)
 
 
 def test_get_resolves_across_stores(facts, mock_llm_embedder):

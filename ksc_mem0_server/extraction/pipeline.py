@@ -60,6 +60,8 @@ class PipelineContext:
     observation_date: Optional[str]
     custom_instr: Optional[str]
     timing: Any = None
+    # False 仅跳过 Episode 的 LLM 提取(原文直存),仍运行持久化及后续 Fact 流程。
+    infer: bool = True
 
     # Stage 1 产出
     parsed_messages: Any = None
@@ -112,15 +114,39 @@ class ExtractionPipeline:
     # --- Stage 2: extract episode ---
     def _stage2_extract_episode(self, ctx: PipelineContext) -> None:
         memory = self.memory
-        last_messages = memory.db.get_last_messages(ctx.session_scope, limit=10)
-        episode_data = memory._extract_episode(
-            ctx.parsed_messages,
-            last_messages,
-            ctx.is_agent_scoped,
-            ctx.custom_instr,
-            ctx.observation_date,
-            session_summary="",  # summary_reader 推迟
-        )
+        if not ctx.infer:
+            # infer=false:原文直存为 Episode,不调 LLM 压缩,不复制历史/摘要。
+            messages = [
+                m for m in ctx.messages
+                if isinstance(m, dict) and isinstance(m.get("role"), str) and m["role"] != "system"
+                and isinstance(m.get("content"), str) and m["content"].strip()
+            ]
+            if not messages:
+                ctx.r2_return_value = []
+                return
+            if len(messages) == 1:
+                episode_content = messages[0]["content"]
+                ctx.metadata = {**ctx.metadata, "role": messages[0]["role"]}
+                if messages[0].get("name"):
+                    ctx.metadata["actor_id"] = messages[0]["name"]
+            else:
+                import json
+
+                episode_content = json.dumps(
+                    [{k: m[k] for k in ("role", "content", "name") if k in m} for m in messages],
+                    ensure_ascii=False,
+                )
+            episode_data = [{"text": episode_content}]
+        else:
+            last_messages = memory.db.get_last_messages(ctx.session_scope, limit=10)
+            episode_data = memory._extract_episode(
+                ctx.parsed_messages,
+                last_messages,
+                ctx.is_agent_scoped,
+                ctx.custom_instr,
+                ctx.observation_date,
+                session_summary="",  # summary_reader 推迟
+            )
         if not episode_data:
             ctx.r2_return_value = []  # 无 episode 早返回
             return
@@ -136,6 +162,7 @@ class ExtractionPipeline:
             ctx.metadata,
             episode_embedding,
             raw_input=ctx.parsed_messages if getattr(memory.config, "store_raw_input", False) else None,
+            infer=ctx.infer,
         )
         ctx.episode_id = episode_id
         ctx.episode_text = episode_text
@@ -276,8 +303,11 @@ class ExtractionPipeline:
     def _build_final_return(self, ctx: PipelineContext) -> list:
         """默认 worker 结果决定:只返 episode / 返空 / episode + facts 汇总。"""
         default_result = next((r for r in ctx.worker_results if r.strategy_id == _DEFAULT_STRATEGY_ID), None)
-        # 默认 worker empty_extraction -> 返回空
-        if default_result is not None and default_result.empty_extraction:
+        # 仅全部策略均成功且无产出时返回空。否则必须保留 Episode ID、
+        # 自定义策略产出及错误,供调用方读取并让补偿对账找到源 Episode。
+        if default_result is not None and default_result.empty_extraction and all(
+            wr.error is None and not wr.returned for wr in ctx.worker_results
+        ):
             return []
         # 正常汇总:episode + 各 worker facts
         returned_memories = [{"id": ctx.episode_id, "memory": ctx.episode_text, "event": "ADD"}]

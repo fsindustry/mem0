@@ -391,6 +391,9 @@ class _KscMemoryMixin:
         payload["hash"] = hashlib.md5(text.encode()).hexdigest()
         payload["md5"] = payload["hash"]
         payload["memory_type"] = memory_type
+        # Server-owned Episode creation provenance; never inherit it into Facts
+        # or accept a caller's claim about how the Episode was generated.
+        payload.pop("episode_infer", None)
         if "created_at" not in payload:
             payload["created_at"] = datetime.now(timezone.utc).isoformat()
         payload["updated_at"] = payload["created_at"]
@@ -409,10 +412,11 @@ class _KscMemoryMixin:
         return payload
 
     # --- 持久化 ---
-    def _persist_episode(self, episode_data, metadata, episode_embedding, raw_input=None):
+    def _persist_episode(self, episode_data, metadata, episode_embedding, raw_input=None, *, infer=True):
         """持久化 Episode 到 vector_store + history。返回 (episode_id, episode_text)。
 
         PGVector 适配:剥离 raw_input kwarg(store_raw_input 时塞 payload),insert 不传。
+        infer 记录进 episode_infer 元数据,标识 Episode 是否经 LLM 推理生成。
         """
         if isinstance(episode_data, list) and episode_data:
             episode_text = episode_data[0].get("text", "")
@@ -420,6 +424,7 @@ class _KscMemoryMixin:
             episode_text = ""
         episode_id = str(uuid.uuid4())
         episode_metadata = self._mark_episode_strategy(self._build_memory_payload(episode_text, metadata, "episode"))
+        episode_metadata["episode_infer"] = bool(infer)
         if self.config.store_raw_input and raw_input:
             episode_metadata["raw_input"] = raw_input
 
@@ -596,8 +601,9 @@ class _KscMemoryMixin:
     def _do_add_to_vector_store(self, messages, metadata, filters, infer, observation_date=None, prompt=None):
         """两步抽取 add 逻辑体(FactsMemory._add_to_vector_store 调用)。
 
-        not infer 或 not atomic_fact -> 上游单步;否则 PipelineContext + ExtractionPipeline.run_sync。
-        finally:db.save_messages(episode_id)。返回 list[{id,memory,event:'ADD'}]。
+        atomic_fact 关闭 -> 上游单步;开启时 infer 只控制 Episode 是否调 LLM(原文直存),
+        持久化及后续 Fact 流程照常。finally:db.save_messages(episode_id)。
+        返回 list[{id,memory,event:'ADD'}]。
         """
         custom_instr = prompt or self.config.custom_instructions
         ctx = PipelineContext(
@@ -607,6 +613,7 @@ class _KscMemoryMixin:
             observation_date=observation_date,
             custom_instr=custom_instr,
             failure_store=getattr(self, "failure_store", None),
+            infer=infer,
         )
         try:
             return ExtractionPipeline(self).run_sync(ctx, wait_for_completion=True)

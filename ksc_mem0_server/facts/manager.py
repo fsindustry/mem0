@@ -49,14 +49,14 @@ class FactsMemory(_KscMemoryMixin, Memory):
         self._ksc_init()  # 建 atomic_store / scope 校验
 
     def _add_to_vector_store(self, messages, metadata, filters, infer, prompt=None):
-        """override 上游:infer+atomic_fact 开 -> 两步抽取;否则上游单步。
+        """override 上游:atomic_fact 开 -> 两步抽取(infer 只控制 Episode 是否调 LLM);否则上游单步。
 
         observation_date 从 metadata['observation_timestamp'] 派生(上游 OSS add 不支持 timestamp 参数,
         需调用方经 metadata 注入)。对齐上游返回 list[{id,memory,event:'ADD'}]。
         """
         obs_ts = metadata.get("observation_timestamp") if metadata else None
         obs_date = _format_observation_date(obs_ts) if obs_ts else None
-        if not infer or not self._atomic_fact_enabled:
+        if not self._atomic_fact_enabled:
             return Memory._add_to_vector_store(self, messages, metadata, filters, infer, prompt=prompt)
         return self._do_add_to_vector_store(messages, metadata, filters, infer, observation_date=obs_date, prompt=prompt)
 
