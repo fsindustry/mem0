@@ -112,6 +112,11 @@ class ProductRuntime:
         self.token_metrics_writer = None
         self.token_metrics_rollup = None
         self._build_token_metrics()
+        self.monitor_metrics_store = None
+        self.monitor_token_collector = None
+        self.monitor_storage_collector = None
+        self.access_metrics_buffer = None
+        self._build_monitor()
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
 
     def _build_sensitive(self):
@@ -171,6 +176,37 @@ class ProductRuntime:
         )
         self.token_metrics_writer.start()
         self.token_metrics_rollup.start()
+
+    def _build_monitor(self) -> None:
+        """per-product monitor:monitor_metrics store + token/storage collectors + access buffer。
+
+        MONITOR_METRICS_ENABLED=false 时不初始化。collectors 由 ProductRuntime 直接管理
+        start/stop(不接 watchdog,对齐 token_metrics writer/rollup 模式)。
+        """
+        import os
+
+        from ..monitor.access import AccessMetricsBuffer
+        from ..monitor.collectors import StorageMetricsCollector, TokenMetricsCollector
+        from ..monitor.store import MonitorMetricsStore
+
+        if os.environ.get("MONITOR_METRICS_ENABLED", "true").lower() not in ("1", "true", "yes", "on"):
+            return
+        s = get_settings()
+        self.monitor_metrics_store = MonitorMetricsStore(self.pool, self.product_id)
+        # access buffer(内存分桶 + Timer flush 落盘)
+        self.access_metrics_buffer = AccessMetricsBuffer()
+        self.access_metrics_buffer.set_store(lambda: self.monitor_metrics_store)
+        # token collector(查 token_usage 明细表聚合)
+        if self.token_metrics_store is not None:
+            self.monitor_token_collector = TokenMetricsCollector(
+                self.monitor_metrics_store, self.token_metrics_store, interval_seconds=s.monitor_metrics_interval,
+            )
+            self.monitor_token_collector.start()
+        # storage collector(查 pgvector 表大小)
+        self.monitor_storage_collector = StorageMetricsCollector(
+            self.monitor_metrics_store, self.pool, interval_seconds=s.monitor_metrics_interval,
+        )
+        self.monitor_storage_collector.start()
 
     def _build_shared_space_runtime(self) -> None:
         ensure_shared_space_schema(self.pool)
@@ -351,6 +387,23 @@ class ProductRuntime:
         )
 
     def close(self) -> None:
+        try:
+            if self.monitor_token_collector is not None:
+                self.monitor_token_collector.stop()
+                self.monitor_token_collector.join(2)
+        except Exception:
+            logger.exception("monitor token collector stop failed: %s", self.product_id)
+        try:
+            if self.monitor_storage_collector is not None:
+                self.monitor_storage_collector.stop()
+                self.monitor_storage_collector.join(2)
+        except Exception:
+            logger.exception("monitor storage collector stop failed: %s", self.product_id)
+        try:
+            if self.access_metrics_buffer is not None:
+                self.access_metrics_buffer.stop()
+        except Exception:
+            logger.exception("access metrics buffer stop failed: %s", self.product_id)
         try:
             if self.token_metrics_writer is not None:
                 self.token_metrics_writer.stop()

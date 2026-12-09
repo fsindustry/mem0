@@ -88,6 +88,10 @@ class Settings:
     token_metrics_rollup_interval: float = field(default_factory=lambda: float(os.environ.get("TOKEN_METRICS_ROLLUP_INTERVAL", "15")))
     token_metrics_rollup_lookback: int = field(default_factory=lambda: _env_int("TOKEN_METRICS_ROLLUP_LOOKBACK", 300))
 
+    # --- monitor 指标(token/access/storage 采集+查询) ---
+    monitor_metrics_enabled: bool = field(default_factory=lambda: _env_bool("MONITOR_METRICS_ENABLED", True))
+    monitor_metrics_interval: float = field(default_factory=lambda: float(os.environ.get("MONITOR_METRICS_INTERVAL", "600")))
+
     def pg_conninfo(self, dbname: str, *, sslmode: str | None = None) -> str:
         """构造 psycopg3 conninfo 字符串。"""
         conninfo = f"postgresql://{self.pg_user}:{self.pg_password}@{self.pg_host}:{self.pg_port}/{dbname}"

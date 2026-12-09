@@ -1,22 +1,16 @@
 """Token 计量的 HTTP 入口中间件。
 
-职责（《设计方案》3.2）：
+职责:
+1. 从网关注入的 header 取 requestId(校验后使用,缺失则服务端生成),写入上下文;
+2. 把服务端实际使用的 requestId 回写响应头,便于网关/前端排查;
+3. access 指标:按路由标签记录调用次数/时延/失败率到 per-product AccessMetricsBuffer。
 
-1. 从网关注入的 header 取 requestId（校验后使用，缺失则服务端生成），写入上下文；
-2. 把服务端实际使用的 requestId 回写响应头，便于网关/前端排查。
-
-requestId 只在此处读取一次；后续调用链通过 contextvars 继承，出网点不再读 header。
-
-**流量来源**：线上按实例 / 数据库（`PRODUCT_ID`）隔离，评测与客户流量不会落在同一个
-命名空间，因此 token 计量本体的采集开关不读 `X-Traffic-Source`。但该请求头需透传进
-明细表（`token_usage_{pid}` 的 `traffic_source` 列），供 monitor_metrics 按 agentkit
-过滤 token 用量，故在此归一化后注入 `traffic_scope`。
-
-feat 分支无 `mem0_server.metrics` 模块，traffic_source 直接从 header 取原始值
-（空串兜底），不再做 Prometheus label 归一化。
+feat 分支无 Prometheus,traffic_source 直接从 header 取原始值(空串兜底)。
 """
 
 import logging
+import re
+import time
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -36,23 +30,37 @@ logger = logging.getLogger(__name__)
 REQUEST_ID_HEADER = "X-Request-Id"
 _TRAFFIC_SOURCE_HEADER = "X-Traffic-Source"
 
+# 业务路由 → function 标签(access 指标按 operation 分维度)。对齐 feat 路由路径。
+_BUSINESS_ROUTE_PATTERNS = [
+    (re.compile(r"^/memories/?$"), "POST", "addMemory"),
+    (re.compile(r"^/search/?$"), "POST", "searchMemory"),
+    (re.compile(r"^/memories/?$"), "GET", "getMemories"),
+    (re.compile(r"^/memories/[^/]+/?$"), "GET", "getMemory"),
+    (re.compile(r"^/memories/[^/]+/history/?$"), "GET", "getMemoryHistory"),
+    (re.compile(r"^/memories/[^/]+/?$"), "PUT", "updateMemory"),
+    (re.compile(r"^/memories/[^/]+/?$"), "DELETE", "deleteMemory"),
+    (re.compile(r"^/memories/?$"), "DELETE", "deleteMemory"),
+    (re.compile(r"^/v1/profile/search/?$"), "POST", "searchProfile"),
+    (re.compile(r"^/v1/profile/?$"), "GET", "listProfile"),
+    (re.compile(r"^/v1/summary/search/?$"), "POST", "searchSummary"),
+    (re.compile(r"^/v1/summary/?$"), "GET", "listSummary"),
+]
+
+
+def _match_route(method: str, path: str):
+    for pattern, req_method, label in _BUSINESS_ROUTE_PATTERNS:
+        if method == req_method and pattern.match(path):
+            return label
+    return None
+
 
 def _normalize_traffic_source(raw):
-    """feat 分支无 metrics 模块，直接取 header 原始值并 strip。
-
-    线上若有独立 metrics 归一化需求，可在此接入；当前空串兜底。
-    """
     if not raw:
         return ""
     return str(raw).strip()
 
 
 def _extract_raw_key(request: Request) -> str:
-    """从 Authorization / X-API-Key 提取原始 Key（网关格式取冒号后的部分）。
-
-    只用于计算指纹，不参与鉴权；解析失败返回空串。
-    feat 分支 header 名对齐 auth.py，使用 X-API-Key。
-    """
     raw = request.headers.get("X-API-Key") or ""
     if not raw:
         authorization = request.headers.get("Authorization") or ""
@@ -62,14 +70,13 @@ def _extract_raw_key(request: Request) -> str:
     raw = raw.strip()
     if not raw:
         return ""
-    # 网关格式 {account_id}.{product_id}:{original_api_key}
     if ":" in raw:
         raw = raw.split(":", 1)[1]
     return raw
 
 
 class TokenMetricsContextMiddleware(BaseHTTPMiddleware):
-    """把 requestId 与 API Key 指纹注入请求上下文。"""
+    """把 requestId/API Key 指纹/traffic_source 注入请求上下文 + access 指标记录。"""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         raw_request_id = request.headers.get(REQUEST_ID_HEADER)
@@ -77,9 +84,30 @@ class TokenMetricsContextMiddleware(BaseHTTPMiddleware):
         fingerprint = api_key_fingerprint(_extract_raw_key(request))
         traffic_source = _normalize_traffic_source(request.headers.get(_TRAFFIC_SOURCE_HEADER))
 
+        start = time.time()
+        status_code = 500
         with request_scope(request_id), api_key_scope(fingerprint), traffic_scope(traffic_source):
-            response = await call_next(request)
-
-        # 便于网关/前端排查：把服务端实际使用的 requestId 回写，客户端无需猜测。
-        response.headers.setdefault(REQUEST_ID_HEADER, request_id)
+            try:
+                response = await call_next(request)
+                status_code = response.status_code
+            except Exception:
+                self._record_access(request, traffic_source, start, status_code)
+                raise
+            response.headers.setdefault(REQUEST_ID_HEADER, request_id)
+        # access 指标:路由到 per-product buffer(get_runtime 已设 request.state.product_runtime)
+        self._record_access(request, traffic_source, start, status_code)
         return response
+
+    @staticmethod
+    def _record_access(request: Request, traffic_source: str, start: float, status_code: int) -> None:
+        try:
+            runtime = getattr(request.state, "product_runtime", None)
+            if runtime is None or getattr(runtime, "access_metrics_buffer", None) is None:
+                return
+            function_label = _match_route(request.method, request.url.path)
+            if function_label is None:
+                return
+            duration = (time.time() - start) * 1000
+            runtime.access_metrics_buffer.record(function_label, traffic_source, duration, status_code)
+        except Exception:
+            logger.debug("access metrics record failed", exc_info=True)
