@@ -552,3 +552,36 @@ class ProfileTaskStore:
                     (review_id,),
                 )
             conn.commit()
+
+    def find_user_ids(self, pattern, limit=20, offset=0, strategy_id=None):
+        """user_id LIKE 模糊枚举有画像记录的 (user_id, strategy_id, version),排除软删行。
+
+        PG 版:LIKE ... ESCAPE '\'。按行分页不去重,调用方按 (user_id, strategy_id) 聚合。
+        异常返回 None(调用方降级 503)。
+        """
+        conds = ["deleted = 0"]
+        params = []
+        if strategy_id:
+            conds.append("strategy_id = %s")
+            params.append(strategy_id)
+        if pattern:
+            escaped = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            conds.append("user_id LIKE %s ESCAPE '\\'")
+            params.append(f"%{escaped}%")
+        where = " WHERE " + " AND ".join(conds)
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"SELECT COUNT(*) FROM profile_state{where}", tuple(params))
+                    total = cur.fetchone()[0] or 0
+                    cur.execute(
+                        f"SELECT user_id, strategy_id, version FROM profile_state{where}"
+                        f" ORDER BY user_id, strategy_id LIMIT %s OFFSET %s",
+                        tuple(params + [limit, offset]),
+                    )
+                    rows = cur.fetchall()
+        except Exception:
+            logger.exception("ProfileTaskStore.find_user_ids failed (pattern=%r)", pattern)
+            return None
+        items = [(r[0], r[1], r[2]) for r in rows if r[0] and r[1] and r[2] is not None]
+        return total, items

@@ -15,10 +15,11 @@ logger = logging.getLogger(__name__)
 
 
 class ProfileStrategyStore:
-    def __init__(self, pool, product_id: str, strategy_store=None) -> None:
+    def __init__(self, pool, product_id: str, strategy_store=None, task_store=None) -> None:
         self.pool = pool
         self.product_id = product_id
         self.strategy_store = strategy_store
+        self.task_store = task_store
 
     @staticmethod
     def _now() -> datetime:
@@ -110,3 +111,12 @@ class ProfileStrategyStore:
                 )
                 rows = cur.fetchall()
         return [{"strategy_id": r[0], "name": r[1], "prompt": r[2] or ""} for r in rows]
+
+    def find_user_ids(self, pattern, limit=20, offset=0, strategy_id=None):
+        """按 user_id 子串模糊枚举有画像记录的 (user_id, strategy_id, version)。
+
+        委托 task_store(PG LIKE,排除软删)。异常返回 None(调用方降级 503)。
+        """
+        if self.task_store is not None:
+            return self.task_store.find_user_ids(pattern, limit, offset, strategy_id)
+        return None

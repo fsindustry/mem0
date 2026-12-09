@@ -80,8 +80,18 @@ class ProfileStore:
         clauses: list[sql.Composed] = []
         params: list = []
         for key, value in filters.items():
-            clauses.append(sql.SQL("metadata->>%s = %s"))
-            params.extend([key, str(value)])
+            if isinstance(value, dict) and "in" in value:
+                # {key: {"in": [v1, v2]}} → metadata->>key = ANY(%s)
+                in_values = [str(v) for v in value["in"]]
+                if not in_values:
+                    # IN () 空集:永假
+                    clauses.append(sql.SQL("FALSE"))
+                    continue
+                clauses.append(sql.SQL("metadata->>%s = ANY(%s)"))
+                params.extend([key, in_values])
+            else:
+                clauses.append(sql.SQL("metadata->>%s = %s"))
+                params.extend([key, str(value)])
         where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(clauses)
         return where, params
 
@@ -132,8 +142,31 @@ class ProfileStore:
     def delete_by_strategy(self, strategy_id: str) -> None:
         self.delete_by_filters({"strategy_id": strategy_id})
 
-    def list(self, filters: Optional[Dict[str, Any]] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    def list(
+        self,
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = 100,
+        version_triples: Optional[List[Tuple[str, str, int]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """列出画像(metadata 过滤,非向量检索)。
+
+        version_triples: [(user_id, strategy_id, version), ...] 供 fuzzy 一次性精确取回
+            本页各 user 各策略当前版本条目(pgvector JSONB OR 子句,等价 mem0_3 Milvus
+            build_user_strategy_version_clause)。非 None 时与 filters 的 WHERE AND 组合。
+        """
         where, params = self._build_filter(filters)
+        if version_triples:
+            triple_clauses = []
+            for uid, sid, ver in version_triples:
+                triple_clauses.append(
+                    sql.SQL("(metadata->>%s = %s AND metadata->>%s = %s AND (metadata->>%s)::int = %s)")
+                )
+                params.extend(["user_id", uid, "strategy_id", sid, "version", ver])
+            triple_where = sql.SQL("(") + sql.SQL(" OR ").join(triple_clauses) + sql.SQL(")")
+            if where == sql.SQL(""):
+                where = sql.SQL(" WHERE ") + triple_where
+            else:
+                where = where + sql.SQL(" AND ") + triple_where
         query = sql.SQL("SELECT id, metadata FROM {} {} ORDER BY (metadata->>'updated_at') DESC LIMIT %s").format(
             sql.Identifier(self.collection), where
         )
