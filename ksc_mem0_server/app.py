@@ -90,7 +90,9 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["Health"])
     def health():
-        return {"status": "ok", "auth_disabled": settings.auth_disabled}
+        from .health_common import health_response
+
+        return health_response()
 
     @app.get("/ready", tags=["Health"])
     def ready():

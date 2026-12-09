@@ -18,7 +18,7 @@ def test_health(pg_settings):
     with _client() as client:
         r = client.get("/health")
         assert r.status_code == 200
-        assert r.json()["status"] == "ok"
+        assert r.json()["status"] == "healthy"
 
 
 def test_products_register_and_list(pg_settings):
