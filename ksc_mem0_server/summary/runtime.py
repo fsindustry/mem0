@@ -85,6 +85,32 @@ class SummaryRuntime:
         if not strategies or not run["inputs"]:
             return []
         all_entries: List[Dict[str, Any]] = []
+        active_ids = {strategy.get("strategy_id", "default") for strategy in strategies}
+        # 发布替换整个 session 快照。被禁用(或尚未缓存)的策略保留其旧内容,不再跑提取。
+        # 取 base_snapshot_id 对应的旧条目,把不在 active_ids 的策略内容原样保留到新快照。
+        base_snapshot = run.get("base_snapshot_id")
+        if base_snapshot:
+            heartbeat.check()
+            old_items = self.store.list(
+                filters={
+                    "user_id": run["user_id"],
+                    "run_id": run["run_id"],
+                    "snapshot_id": base_snapshot,
+                },
+                limit=500,
+            )
+            for item in old_items:
+                payload = item.get("payload") or {}
+                sid = payload.get("strategy_id", "default")
+                if sid not in active_ids:
+                    all_entries.append(
+                        {
+                            "strategy_id": sid,
+                            "strategy_name": payload.get("strategy_name", sid),
+                            "section": payload.get("section", ""),
+                            "content": payload.get("data", ""),
+                        }
+                    )
         for strategy in strategies:
             heartbeat.check()
             entries = self.reviewer.generate_strategy(strategy, run["user_id"], run["run_id"], run["inputs"])
