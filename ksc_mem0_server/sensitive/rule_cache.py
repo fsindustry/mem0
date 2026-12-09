@@ -12,7 +12,13 @@ from importlib.resources import files
 from types import MappingProxyType
 
 from .errors import CommitUnknown, InvalidRules, SensitiveError
-from .rules import DEFINITIONS, fingerprint, rules_revision, validate_rows
+from .rules import (
+    DEFINITIONS,
+    fingerprint,
+    matcher_definitions,
+    rules_revision,
+    validate_rows,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +32,7 @@ class RuleSnapshot:
     generation: int
     verified_at: str
     checked_monotonic: float
+    token_start: object
 
     @property
     def enabled(self):
@@ -52,11 +59,13 @@ class SensitiveRuleCache:
         if not isinstance(dictionaries, dict):
             dictionaries = {}
         checked = {}
-        for name in ("districts", "banks", "vendors"):
+        for name in ("districts", "banks", "bank_lengths", "vendors"):
             values = dictionaries.get(name, {})
             if not isinstance(values, dict) or not all(
                 isinstance(k, str) and isinstance(v, str) for k, v in values.items()
             ):
+                values = {}
+            if name == "bank_lengths" and any(re.fullmatch(r"[0-9]{3,10}:1[3-9]", k) is None for k in values):
                 values = {}
             checked[name] = MappingProxyType(dict(values))
         self.dictionaries = MappingProxyType(checked)
@@ -89,15 +98,67 @@ class SensitiveRuleCache:
     def _candidate(self, rows, expected, started, utc):
         rows = validate_rows(rows)
         compiled = {}
+        prefixes = set()
         try:
             for row in rows:
-                compiled[row["rule_id"]] = MappingProxyType(
-                    {k: re.compile(row[k]) for k in ("pattern", "fullmatch_pattern", "field_pattern") if row.get(k)}
-                )
+                matchers = []
+                for matcher in matcher_definitions(row):
+                    prefixes.update(matcher.get("prefixes", ()))
+                    if matcher.get("issuer_label_pattern"):
+                        # Compile configured issuer names once per snapshot. The
+                        # dictionaries and aliases both contribute to policy hashes.
+                        names = (
+                            set(self.dictionaries["banks"].values())
+                            | set(self.dictionaries["bank_lengths"].values())
+                            | set(matcher["issuer_aliases"])
+                        ) - {"未知银行", ""}
+                        bank_names = "|".join(re.escape(name) for name in sorted(names, key=lambda n: (-len(n), n)))
+                        matcher = {
+                            **matcher,
+                            "issuer_label_pattern": matcher["issuer_label_pattern"].replace(
+                                "{bank_names}", bank_names or r"(?!)"
+                            ),
+                        }
+                    matchers.append(
+                        MappingProxyType(
+                            {
+                                **matcher,
+                                "prefixes": tuple(matcher.get("prefixes", ())),
+                                "issuer_aliases": tuple(matcher.get("issuer_aliases", ())),
+                                **{
+                                    k: re.compile(matcher[k])
+                                    for k in (
+                                        "pattern",
+                                        "fullmatch_pattern",
+                                        "field_pattern",
+                                        "label_pattern",
+                                        "explanation_pattern",
+                                        "issuer_label_pattern",
+                                        "issuer_value_pattern",
+                                        "generic_label_pattern",
+                                        "generic_value_pattern",
+                                    )
+                                    if matcher.get(k)
+                                },
+                            }
+                        )
+                    )
+                compiled[row["rule_id"]] = tuple(matchers)
+            alternatives = "|".join(re.escape(p) for p in sorted(prefixes, key=lambda p: (-len(p), p)))
+            token_start = re.compile(
+                r"(?<![A-Za-z0-9_./+\-])(?:" + alternatives + r")[A-Za-z0-9_./+=\-]*" if alternatives else r"(?!)"
+            )
         except re.error:
             raise InvalidRules() from None
         return RuleSnapshot(
-            rows, MappingProxyType(compiled), self.ruleset_version, rules_revision(rows), expected + 1, utc, started
+            rows,
+            MappingProxyType(compiled),
+            self.ruleset_version,
+            rules_revision(rows),
+            expected + 1,
+            utc,
+            started,
+            token_start,
         )
 
     def _publish(self, candidate, expected):

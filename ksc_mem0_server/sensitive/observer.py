@@ -5,8 +5,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 
-from .sanitizer import truncate
-
 logger = logging.getLogger(__name__)
 CURRENT_SENSITIVE = ContextVar("sensitive_observer", default=None)
 
@@ -30,17 +28,10 @@ class SensitiveObservation:
                     "preview_status": "unavailable",
                     "preview_truncated": False,
                 }
-                if self.policy is not None and isinstance(target.get("text"), str):
-                    try:
-                        result = self.runtime.sanitizer.prepare_fields({"text": target["text"]}, self.policy)
-                        # Field spans include a header; obtain local spans by rendering directly.
-                        text = result.fields["text"]
-                        header = len("[text]\n")
-                        spans = [{**s, "start": s["start"] - header, "end": s["end"] - header} for s in result.spans]
-                        preview, _, shortened = truncate(text, spans, 256)
-                        item.update(preview=preview, preview_status="available", preview_truncated=shortened)
-                    except Exception:
-                        pass  # Always retain known IDs even when preview cannot be safely built.
+                if isinstance(target.get("text"), str):
+                    # Snapshot the persisted content without filtering it again.
+                    # The store still enforces its byte budget without partial text.
+                    item.update(preview=target["text"], preview_status="available")
                 safe.append(item)
             self.runtime.store.observe(self.record_id, safe)
         except Exception:
@@ -94,7 +85,11 @@ def restore_observation(field, identity):
 
         runtime = get_runtime(required=False)
         if runtime is not None:
-            record = runtime.store.find_binding(field, identity)
+            record = (
+                runtime.store.get_record(identity)
+                if field == "record_id"
+                else runtime.store.find_binding(field, identity)
+            )
             if record:
                 policy = None
                 try:

@@ -1,19 +1,61 @@
 """Authenticated management endpoints; responses contain no raw input or SQL errors."""
 
 import asyncio
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from ksc_mem0_server.auth import get_runtime as require_product_auth
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from . import SOURCES
 from .errors import CommitUnknown, SensitiveConfigCommitUnknown, SensitiveError
+from .record_rules import public_record
 from .rules import fingerprint, rules_revision, validate_rows
 from .sanitizer import truncate
 
 router = APIRouter(prefix="/v1/sensitive", tags=["Sensitive"])
+
+MEMORY_STATUS_LABELS = {"available": "正常", "missing": "已删除", "unavailable": "异常"}
+MEMORY_TYPE_LABELS = {
+    "episode": "富文本",
+    "fact": "原子事实",
+    "raw": "原始记忆",
+    "profile": "用户画像",
+    "summary": "会话摘要",
+    "memscene": "场景记忆",
+    "feedback": "场景反馈",
+    "shared": "共享记忆",
+    "shared_rule": "共享规则",
+}
+
+RECORD_TIME_FORMAT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?"
+)
+RECORD_TIME_DESCRIPTION = (
+    "格式 YYYY-MM-DD HH:mm:ss(也可用T分隔);无时区按UTC,可带Z或±HH:MM时区;兼容仅日期YYYY-MM-DD。"
+)
+
+
+def record_time_boundary(value, *, end=False):
+    if value is None:
+        return None
+    if RECORD_TIME_FORMAT.fullmatch(value) is None:
+        raise ValueError()
+    date_only = len(value) == 10
+    parsed = (
+        datetime.combine(date.fromisoformat(value), datetime.min.time())
+        if date_only
+        else datetime.fromisoformat(value.replace("Z", "+00:00"))
+    )
+    # PG 存储 naive UTC TIMESTAMP(3)。不用主机本地时区。
+    parsed = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+    parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    # 保留 inclusive 日期并包含整个指定的最后一秒(含小数记录),用 DAO 的 exclusive 上界实现。
+    if end:
+        parsed += timedelta(days=1) if date_only else timedelta(seconds=1)
+    return parsed
 
 
 class SwitchRequest(BaseModel):
@@ -22,7 +64,7 @@ class SwitchRequest(BaseModel):
 
 
 class RuleUpdate(SwitchRequest):
-    rule_id: str
+    rule_id: str = Field(description="父规则 ID(S004/S006 等);内部子匹配项不单独启停。")
 
 
 async def invoke(function, *args, **kwargs):
@@ -165,23 +207,18 @@ def enum_query(value, allowed):
 
 def record_filters(start_date, end_date, status, source, rule_id):
     try:
-        start = date.fromisoformat(start_date) if start_date is not None else None
-        end = date.fromisoformat(end_date) if end_date is not None else None
-        if (start and start.isoformat() != start_date) or (end and end.isoformat() != end_date):
+        start = record_time_boundary(start_date)
+        end = record_time_boundary(end_date, end=True)
+        if start is not None and end is not None and start >= end:
             raise ValueError()
-        if start and end and start > end:
-            raise ValueError()
-        end_time = datetime.combine(end + timedelta(days=1), datetime.min.time()) if end else None
     except (ValueError, OverflowError):
         raise SensitiveError("SENSITIVE_INVALID_DATE", 400) from None
     rules = rule_id.split(",") if rule_id is not None else []
-    import re
-
-    if any(re.fullmatch(r"S[0-9]{3}(?:\.[0-9]{2}|\.other)?", r) is None for r in rules):
+    if any(re.fullmatch(r"S[0-9]{3}", r) is None for r in rules):
         raise SensitiveError("SENSITIVE_INVALID_RULE_ID", 400)
     return {
-        "start": datetime.combine(start, datetime.min.time()) if start else None,
-        "end": end_time,
+        "start": start,
+        "end": end,
         "statuses": enum_query(status, {"FILTERED", "DESENSITIZING", "ERROR"}),
         "sources": enum_query(source, SOURCES),
         "rules": tuple(dict.fromkeys(rules)),
@@ -189,6 +226,7 @@ def record_filters(start_date, end_date, status, source, rule_id):
 
 
 def format_record(record, *, detail=False, product_runtime=None):
+    record = public_record(record)
     result = {
         k: v
         for k, v in record.items()
@@ -205,13 +243,15 @@ def format_record(record, *, detail=False, product_runtime=None):
         result["hit_spans"] = spans
         result["related_memories"] = []
         for target in record.get("related_targets") or []:
-            availability = target_availability(target, record, product_runtime)
-            preview = target.get("preview") if availability == "available" else None
+            memory_status = target_availability(target, record, product_runtime)
+            preview = target.get("preview") if memory_status == "available" else None
             result["related_memories"].append(
                 {
                     "memory_id": target["memory_id"],
                     "memory_type": target["memory_type"],
-                    "availability": availability,
+                    "memory_type_label": MEMORY_TYPE_LABELS.get(target["memory_type"], "未知类型"),
+                    "memory_status": memory_status,
+                    "memory_status_label": MEMORY_STATUS_LABELS[memory_status],
                     "memory_content": preview,
                     "memory_content_truncated": bool(target.get("preview_truncated")) if preview is not None else False,
                     "preview_status": "available" if preview is not None else "unavailable",
@@ -262,11 +302,11 @@ def target_availability(target, record, product_runtime):
 async def list_records(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
+    start_date: Optional[str] = Query(None, description=RECORD_TIME_DESCRIPTION + "起点包含指定时刻。"),
+    end_date: Optional[str] = Query(None, description=RECORD_TIME_DESCRIPTION + "终点包含整天或指定的完整一秒。"),
     status: Optional[str] = None,
     source: Optional[str] = None,
-    rule_id: Optional[str] = None,
+    rule_id: Optional[str] = Query(None, description="父规则 ID(S004/S006 等),逗号分隔多个。"),
     product_runtime=Depends(require_product_auth),
 ):
     def load():

@@ -10,8 +10,6 @@ from ksc_mem0_server.sensitive.observer import (
 )
 from pydantic import BaseModel, Field
 
-pytest_plugins = ("ksc_mem0_server.tests.sensitive_conftest",)
-
 # --- observer.target/result -------------------------------------------------
 
 
@@ -20,15 +18,16 @@ def observe(runtime):
     return prepared.observer
 
 
-def test_observer_targets_truncate_long_preview(runtime):
+def test_observer_targets_keep_entire_generated_snapshot(runtime):
     observer = observe(runtime)
-    long_text = "手机号：13812345678。" * 200
+    long_text = "介绍😀" * 150 + "手机号：13812345678。" * 200 + "末尾✅"
     observer.targets([{"memory_id": "m1", "memory_type": "fact", "text": long_text}])
     record = runtime.store.get_record(observer.record_id)
     target = record["related_targets"][0]
     assert target["preview_status"] == "available"
-    assert target["preview_truncated"] is True
-    assert len(target["preview"]) <= 256
+    assert target["preview_truncated"] is False
+    assert target["preview"] == long_text
+    assert len(target["preview"]) > 256
 
 
 def test_observer_targets_zero_targets(runtime):

@@ -1,0 +1,147 @@
+{
+  "districts": {
+    "current_revision": "2025",
+    "current_repository": "https://github.com/dataxiv/data-district",
+    "current_commit": "105e4a4e931ebeebad3b6e6160548418499ceda1",
+    "current_path": "民政部/2025/data.json",
+    "current_canonical_sha256": "25711b12a32a16fd98b744cebd6da1e6244363a11488ecd4e2b89bc1720fb428",
+    "current_entries": 3211,
+    "official_source": "https://dmfw.mca.gov.cn/XzqhVersionPublish.html",
+    "history_repository": "https://github.com/cn/GB2260",
+    "history_commit": "1173e8b57b1ac265f3c79099bfab8f1aea4811a1",
+    "history_revisions": "198012-201904",
+    "history_only_entries": 3433,
+    "history_file_sha256": {
+      "mca/198012.tsv": "baac5d62680c4f0caf10f213cfd020ffd91aee06d789fecab9dd7728043b3d6b",
+      "mca/198112.tsv": "190d32060b0ff144d7d9d59106d9ebfff5ee8455444ee5c5365488384d8fda3c",
+      "mca/198212.tsv": "9c3358a6c30afd75eadac4985cc97559644e777247893a452b94cc9b5eb3cf00",
+      "mca/198312.tsv": "ed66582f57e09534e53b54d596be7516ea141494eb410455d93abc0bfa47c9af",
+      "mca/198412.tsv": "8e98e2236fee61eeef6674ec1b9d7b12e4b957ae68eff5d52ef30476ab00f65c",
+      "mca/198512.tsv": "7838fec0ade18008787514dea97cddea40742760ce2be6d4b9c0f0b8e1088fa6",
+      "mca/198612.tsv": "87e666a2d59dc3b64c39a9ec17e49dc3b1218d1ba5b5ae37befcb2cf09a81e70",
+      "mca/198712.tsv": "2a5acc6304950bb64841e8bbb9e80b3edbe51be0dc2b7e1d90874805d7f84303",
+      "mca/198812.tsv": "a91a6a5877c5ade3361f759c5743ef7cb2d9ac24cc70e132007c63dbe16c1914",
+      "mca/198912.tsv": "de5eaf125f444f265376ceb747f8709010b5ff941b4ca06fde8476d28ede9d1c",
+      "mca/199012.tsv": "fa6a823877f5b1638b23f7bf08a6b3d69a32a645bc983766ab598344697cea85",
+      "mca/199112.tsv": "82376ab7db9eef343b76177c975d342dbc59fb4ad8b57ee89455dc7c7503e8d7",
+      "mca/199212.tsv": "86a2cac5094a9a3214936b8d0c9f01d4e23b337ab401fbe3a6a878c923b98025",
+      "mca/199312.tsv": "fc9878afab2328822bc9d4adac93c823f9291e939a60450f6507673460cea298",
+      "mca/199412.tsv": "3c531fe966da05da096294f0f61fb044ecb9f428a278a759a8252202438aed76",
+      "mca/199512.tsv": "fe745efb4981f0dc48395bc4d5331817fa000ca0d16d8993fc08428fb3083fb6",
+      "mca/199612.tsv": "5aae3d24c28376fe66fd5fe89e817ef173144d355491491ce9c37c961e871261",
+      "mca/199712.tsv": "2b010a2244476f21adb2150829a8db1d3b342c57a5f1aeeeec79cf624e219dfd",
+      "mca/199812.tsv": "d066fe8d8f59fb579e6c95090b1f1318d3ed8fbc4828ad00f22666901ce6b2e6",
+      "mca/199912.tsv": "8bdccd5cb934c93de8eeeb7a7551fd757b96bd31c6256e66dea27bd79a0f864b",
+      "mca/200012.tsv": "1f48267b2dc8c375457b15739e3af83bd877937e3152c1fae88594e74b1aa89a",
+      "mca/200112.tsv": "396db49730af0d45ac0c971fd64f90b46cb00eb979b4d8bb59e6d89f7b96f9b3",
+      "mca/200212.tsv": "5bb7b513c8ba90a7cd7c64cd8d51da3e4cdfbc0aaecf81cdf6eb69579357e949",
+      "mca/200312.tsv": "8219cf5d05c44daec7239a3370054c0ae2528f6093fe42e2a04f70dea6d7db17",
+      "mca/200412.tsv": "d75d3135ef3ad64f4a0f66850f8af0f738d57a555ac48b5703c27391f82c5531",
+      "mca/200512.tsv": "99599b206c8207f13d4e34064e855e2a6f47f920013934b8ab81c88b691594a1",
+      "mca/200612.tsv": "a6181fda06f448732560f7c5420b2c1ca6bbca4f0749e66c183f3f7030166ffd",
+      "mca/200712.tsv": "334222e6f2749fa41e47c9a277aebed0515b2a1404fecc1a3720c5b1660cd5db",
+      "mca/200812.tsv": "c6bb543061a5fb34a2bc09222146393ddbf03380a2ff9f1bc224f673e3dbab06",
+      "mca/200912.tsv": "1e49d44c4b968c43cde9611c022f0ef3de057e4a0a51882103530eeca013f08b",
+      "mca/201012.tsv": "887993f8dc4180c3079ffd5863788bf0c2353255e488b0922d06d4dab806871d",
+      "mca/201112.tsv": "cb2a2758ffeecf462aad27695ba411009afeb1f1779c3f76adcee9d7a0235ac9",
+      "mca/201312.tsv": "8714322de36c7af2799333e4c7e5f847f946f86fec227f9b35fe4f19a4534893",
+      "mca/201412.tsv": "296bf4b7d73498fcfec9c7a2340d33bf18d9093daa737d4e6e6e71f48d9bf786",
+      "mca/201501.tsv": "2d07dc614ac0380b57f1a109acd19828b7420ef75d2a01742221aee12a4a5a6d",
+      "mca/201502.tsv": "cf3309b5f9a475cb4d91ee9da42daea310b07cf4648cf771ea4a100fd78d64a1",
+      "mca/201503.tsv": "2cd4cb236a344ed34fe128cede631485cfcd0ab1b2d2b1510304c40818857797",
+      "mca/201504.tsv": "10017a1d9e23f2fdf9c897bd6350eb2fd54d9251b9f5ae31f751072609ffe585",
+      "mca/201505.tsv": "a3934a0e57f18c558ccaffbe91e168dda1e6ab6dae78c2691d44fb061502e257",
+      "mca/201506.tsv": "1d7b1b48f37c6460c31a745ac1b9ead601769e4305ea7abe8b5f0a6e668d4e13",
+      "mca/201507.tsv": "6c17f045078bd03fb9a3e0d777356664ca0904ddf4cae09beccdd07d9197d666",
+      "mca/201508.tsv": "82127fefc72e7e479879ca67b1047d33a56b9ffe4040bad39c132e7133e7f9c1",
+      "mca/201509.tsv": "f9c8583c5370977f4a0d42e54132f22c68558513079236ce9fdaf41432de42ac",
+      "mca/201510.tsv": "31b0ab704af42b9b2e7e6c0169448a1467029a85ea21c7ef2b48f0366e1735cd",
+      "mca/201511.tsv": "fbd3920916068377afb21a57b60abc3e22cec430501dea9e708962c97d8b807c",
+      "mca/201512.tsv": "be681b797b1c35a16000219fdcdbe21cec866857c28bf48baae908bb0cc7ef27",
+      "mca/201601.tsv": "1fa91ca530485cef2848d0ccda97d5dc9e9a9e31ee6aa50b0bf0d0fb598a7d89",
+      "mca/201602.tsv": "c324344175f63f8a91516fc3055b8e120d027529b13a07f100adff99dc70a748",
+      "mca/201603.tsv": "88c90bd5cbce59ef3ced05c224fbeb5f318afdc553e9cdff0d4b374e89f96190",
+      "mca/201604.tsv": "108bb12e2070ed64af9ada10b7fb9faa1962e4a7e6324153f3563e7764c140fd",
+      "mca/201605.tsv": "c0378173f01976dac595b629645c369bd3766a17fe396da5f228cffbec4790d5",
+      "mca/201606.tsv": "18c29700666e2f4304154ee458b6d60a12bd1f480d336fda9b4fb11de8efcf59",
+      "mca/201607.tsv": "320dd60d83dd678311a9e8d3760313a908f05e4bb7d049d2c521caadebeea789",
+      "mca/201608.tsv": "9974d683f07d4600f1c5ef844cea4dfb28fe5fd673615c93ca3696706462ae5c",
+      "mca/201609.tsv": "3ac9e55677b1700821c602d9daf12b22b8d4980969b60585c36227e93342ff41",
+      "mca/201610.tsv": "663dbba0959e767d9a18dcece85e1fb214331f3772df0d5e196ba41a3db750f8",
+      "mca/201611.tsv": "c606162a75c42edc2cc04d52dd3f4d6b3b21d3093dba6872b496a0111ff17bdb",
+      "mca/201612.tsv": "31665869a54e26ee64570926de393792cf92963d8781af210cacc1de48c0aebe",
+      "mca/201701.tsv": "75db6c2685d1c958da3cb678e236abb19ff6e09cd8c9de40e20a193fe6323bc1",
+      "mca/201702.tsv": "a1a7fa6b36d91400dcc33d596b5eeb11cf8b90424ed20231d8db652ce51e36cd",
+      "mca/201703.tsv": "1f11c44a2dd6abe191839e176177d69af319b6656c519dfd48367df5ed69981b",
+      "mca/201704.tsv": "315d506e0097ae0e11b092cd9aa92d76aa6150480e3ab9356ba2c034aac6843e",
+      "mca/201705.tsv": "1df6b95c049cd6e18fd0aa1afa92bee4c5e66247a9999e52e7bd69246ae9ed86",
+      "mca/201706.tsv": "7370cccc466d41ba08544aefb9e44d6c780a4a43902c2101d7591c282cd6899e",
+      "mca/201707.tsv": "054fd51ff3f5eb4297240e88068f5aa46d9cf99000260aac397975ec863c20bc",
+      "mca/201708.tsv": "33a606d052d9b0f013385ca2ef967011ad3a6b15e182f08a64da7f34cb68602b",
+      "mca/201709.tsv": "d442684c28b806afeec52e23b2576af242d1b3a548816bf2091367399717b4f9",
+      "mca/201710.tsv": "cd70ca3eb8be2dddd63c9c1dc8922115be4ef9dca1ca336845d40c8eb64c6b8a",
+      "mca/201711.tsv": "9392b053cb745596cd749abfd9b64c5507acc2247998fa0795c3a4382a762bd1",
+      "mca/201712.tsv": "daa775660dcf4c67b93a6df2a1b90b639922497c3674dbefbbb8c60bb66cb262",
+      "mca/201801.tsv": "3fb5ea6f0a0c625b572811672df993c0cccfa8ce1d8a9ce47c60b826b761f1d3",
+      "mca/201904.tsv": "8671e760889634296ec5b6005d76bc73d1aa95faa482acffbecbd0ab5dbfe2f0"
+    },
+    "scope": "Administrative code/name facts, including province/prefecture and historical entries; not current residence or issuance-date verification"
+  },
+  "banks": {
+    "repository": "https://github.com/hexindai/bcbc",
+    "commit": "de631827ffe8db2792d140f3476b02498fc1244f",
+    "upstream_release": "v0.0.16 (2025-02-05)",
+    "license": "MIT",
+    "source_sha256": {
+      "data/bin.csv": "9ebabf828af89e50c6fbfdcaac3cf6f46757d36003007a9458b5c04fc1140de6",
+      "data/name.csv": "1a77cec8dacac144179173917512500b63a7814005ad15d04cd722d11558b20f"
+    },
+    "source_rows": 1709,
+    "issuers": 260,
+    "ambiguous_prefixes": {
+      "621260": [
+        "常熟农商银行",
+        "平安银行"
+      ],
+      "622162": [
+        "中国光大银行",
+        "九江银行"
+      ],
+      "622302": [
+        "中国工商银行",
+        "广东省农村信用社联合社"
+      ],
+      "622303": [
+        "中国工商银行",
+        "南京银行"
+      ],
+      "622305": [
+        "中国工商银行",
+        "南京银行"
+      ],
+      "622307": [
+        "中国工商银行",
+        "九江银行"
+      ],
+      "622308": [
+        "中国工商银行",
+        "富滇银行"
+      ],
+      "622309": [
+        "中国工商银行",
+        "浙商银行"
+      ],
+      "622510": [
+        "中国工商银行",
+        "广东省农村信用社联合社"
+      ]
+    },
+    "scope": "Offline published issuer hints; not an authoritative real-time registry or evidence that a card exists/is usable"
+  },
+  "counts": {
+    "districts": 6644,
+    "banks": 1653,
+    "bank_lengths": 1709
+  },
+  "dictionaries_sha256": "7791adeccf5ef2b736cb5d059607bf04db1fd98157023fd3ce8c5da3898ce912"
+}

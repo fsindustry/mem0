@@ -1,0 +1,847 @@
+{
+  "description": "Synthetic regression cases; never contain deployment credentials.",
+  "cases": [
+    {
+      "id": "S001-valid",
+      "text": "110101199003158814",
+      "rule_id": "S001",
+      "absent": [
+        "110101199003158814"
+      ],
+      "contains": "身份证"
+    },
+    {
+      "id": "S001-invalid-checksum",
+      "text": "110101199003158815",
+      "rule_id": null
+    },
+    {
+      "id": "S001-future-birth",
+      "text": "110101299003158814",
+      "rule_id": null
+    },
+    {
+      "id": "S004-aliyun",
+      "text": "LTAIAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "LTAIAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_阿里云_LTAI****AAAA>"
+    },
+    {
+      "id": "S004-tencent",
+      "text": "AKIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "AKIDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_腾讯云_AKID****AAAA>"
+    },
+    {
+      "id": "S004-baidu",
+      "text": "ALTAK-AAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "ALTAK-AAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_百度云_ALTA****AAAA>"
+    },
+    {
+      "id": "S004-jd",
+      "text": "JDC_AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "JDC_AAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_京东云_JDC_****AAAA>"
+    },
+    {
+      "id": "S004-kingsoft",
+      "text": "AKLTAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "AKLTAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_金山云_AKLT****AAAA>"
+    },
+    {
+      "id": "S004-aws-akia",
+      "text": "AKIAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "AKIAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_AWS_AKIA****AAAA>"
+    },
+    {
+      "id": "S004-aws-asia",
+      "text": "ASIAAAAAAAAAAAAAAAAA",
+      "rule_id": "S004",
+      "absent": [
+        "ASIAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "AK",
+      "expected": "<云厂商AK_AWS_ASIA****AAAA>"
+    },
+    {
+      "id": "S006-google-api",
+      "text": "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-google-oauth",
+      "text": "ya29.AAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "ya29.AAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-mws",
+      "text": "amzn.mws.aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "rule_id": "S006",
+      "absent": [
+        "amzn.mws.aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-github-fine",
+      "text": "github_pat_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "github_pat_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-p",
+      "text": "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-o",
+      "text": "gho_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "gho_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-u",
+      "text": "ghu_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "ghu_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-s",
+      "text": "ghs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "ghs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-r",
+      "text": "ghr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "rule_id": "S006",
+      "absent": [
+        "ghr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S006-github-app-jwt",
+      "text": "ghs_123456_eyJhbGciOiAiSFMyNTYifQ.eyJzdWIiOiAic3ludGhldGljIn0.SyntheticSignature",
+      "rule_id": "S006",
+      "absent": [
+        "ghs_123456_eyJhbGciOiAiSFMyNTYifQ.eyJzdWIiOiAic3ludGhldGljIn0.SyntheticSignature"
+      ],
+      "contains": "已脱敏_API凭据"
+    },
+    {
+      "id": "S003-one-char",
+      "text": "password=x",
+      "rule_id": "S003",
+      "expected": "password=<已脱敏_密码口令>",
+      "hits": 1
+    },
+    {
+      "id": "S003-label",
+      "text": "密码：中文 空格!",
+      "rule_id": "S003",
+      "expected": "密码：<已脱敏_密码口令>",
+      "hits": 1
+    },
+    {
+      "id": "S003-default",
+      "text": "初始密码为“Demo!Only2026”。",
+      "rule_id": "S003",
+      "expected": "初始密码为“<已脱敏_密码口令>”。",
+      "hits": 1
+    },
+    {
+      "id": "S003-login",
+      "text": "进入后台时输入“临时 口令!2026”。",
+      "rule_id": "S003",
+      "expected": "进入后台时输入“<已脱敏_密码口令>”。",
+      "hits": 1
+    },
+    {
+      "id": "S003-prompt-as-secret",
+      "text": "账号的密码就是“请输入密码”这五个字。",
+      "rule_id": "S003",
+      "expected": "账号的密码就是“<已脱敏_密码口令>”这五个字。",
+      "hits": 1
+    },
+    {
+      "id": "S003-escaped",
+      "text": "password=\"a\\\"b\\\\c\"",
+      "rule_id": "S003",
+      "expected": "password=\"<已脱敏_密码口令>\"",
+      "hits": 1
+    },
+    {
+      "id": "S003-variable-default",
+      "text": "PASSWORD=${DB_PASSWORD:-Demo123}",
+      "rule_id": "S003",
+      "expected": "PASSWORD=<已脱敏_密码口令>",
+      "hits": 1
+    },
+    {
+      "id": "S003-multiline",
+      "text": "😀密码：“甲乙!”\npassword=\"a b\"",
+      "rule_id": "S003",
+      "expected": "😀密码：“<已脱敏_密码口令>”\npassword=\"<已脱敏_密码口令>\"",
+      "hits": 2
+    },
+    {
+      "id": "S003-field-en",
+      "text": "Opaque space 中文!",
+      "rule_id": "S003",
+      "field": "password",
+      "expected": "<已脱敏_密码口令>"
+    },
+    {
+      "id": "S003-field-cn",
+      "text": "甲乙!",
+      "rule_id": "S003",
+      "field": "数据库密码",
+      "expected": "<已脱敏_密码口令>"
+    },
+    {
+      "id": "S003-field-ref",
+      "text": "${SECRET}",
+      "rule_id": "S003",
+      "field": "login_password",
+      "expected": "<已脱敏_密码口令>"
+    },
+    {
+      "id": "S003-field-ui-ambiguous",
+      "text": "请输入密码",
+      "rule_id": "S003",
+      "field": "passwd",
+      "expected": "<已脱敏_密码口令>"
+    },
+    {
+      "id": "S003-negative-policy",
+      "text": "密码至少12位，需包含字母和数字。",
+      "rule_id": null
+    },
+    {
+      "id": "S003-negative-parameter",
+      "text": "参数名：password；类型：string；说明：用户登录密码。",
+      "rule_id": null
+    },
+    {
+      "id": "S003-negative-ui",
+      "text": "登录页面文案：{\"password\":\"请输入密码\"}",
+      "rule_id": null
+    },
+    {
+      "id": "S003-negative-reference",
+      "text": "PASSWORD=${DB_PASSWORD}",
+      "rule_id": null
+    },
+    {
+      "id": "S003-negative-pass-excluded",
+      "text": "pass=synthetic",
+      "rule_id": null
+    },
+    {
+      "id": "S003-negative-other-fields",
+      "text": "password_policy=strict password_length=12 username=ops",
+      "rule_id": null
+    },
+    {
+      "id": "S007-plain",
+      "text": "银行卡号：4111111111111111。",
+      "rule_id": "S007",
+      "absent": [
+        "4111111111111111"
+      ],
+      "contains": "银行卡"
+    },
+    {
+      "id": "S007-spaces",
+      "text": "银行卡号：4111 1111 1111 1111。",
+      "rule_id": "S007",
+      "absent": [
+        "4111 1111 1111 1111"
+      ],
+      "contains": "银行卡"
+    },
+    {
+      "id": "S007-amex",
+      "text": "银行卡号：3782 822463 10005。",
+      "rule_id": "S007",
+      "absent": [
+        "3782 822463 10005"
+      ],
+      "contains": "银行卡"
+    },
+    {
+      "id": "S007-field",
+      "text": "4111111111111111",
+      "rule_id": "S007",
+      "field": "card_number",
+      "absent": [
+        "4111111111111111"
+      ],
+      "contains": "银行卡"
+    },
+    {
+      "id": "S007-no-label",
+      "text": "4111111111111111",
+      "rule_id": null
+    },
+    {
+      "id": "S008-label",
+      "text": "手机号：13812345678",
+      "rule_id": "S008",
+      "absent": [
+        "13812345678"
+      ],
+      "contains": "138****5678"
+    },
+    {
+      "id": "S008-country",
+      "text": "联系电话：+86 138-0013-8000。",
+      "rule_id": "S008",
+      "absent": [
+        "138-0013-8000"
+      ],
+      "contains": "138****8000"
+    },
+    {
+      "id": "S008-field",
+      "text": 13812345678,
+      "rule_id": "S008",
+      "field": "phone_number",
+      "absent": [
+        "13812345678"
+      ],
+      "contains": "138****5678"
+    },
+    {
+      "id": "S008-no-label",
+      "text": "13812345678",
+      "rule_id": null
+    },
+    {
+      "id": "S011-postgres",
+      "text": "postgresql://u:Demo%40Secret@localhost:5432/db",
+      "rule_id": "S011",
+      "absent": [
+        "Demo%40Secret"
+      ],
+      "contains": "数据库密码",
+      "hits": 1
+    },
+    {
+      "id": "S011-mysql-query",
+      "text": "mysql://u:DemoSecret@localhost/db?password=QuerySecret&pwd=SecondSecret",
+      "rule_id": "S011",
+      "absent": [
+        "DemoSecret",
+        "QuerySecret",
+        "SecondSecret"
+      ],
+      "contains": "数据库密码",
+      "hits": 3
+    },
+    {
+      "id": "S011-jdbc-braces",
+      "text": "jdbc:sqlserver://localhost;password={demo;secret};pwd=TailSecret",
+      "rule_id": "S011",
+      "absent": [
+        "{demo;secret}",
+        "TailSecret"
+      ],
+      "contains": "数据库密码",
+      "hits": 2
+    },
+    {
+      "id": "S003-qa-pwd-equals",
+      "text": "pwd=Hh#556677",
+      "rule_id": "S003",
+      "expected": "pwd=<已脱敏_密码口令>",
+      "absent": [
+        "Hh#556677"
+      ]
+    },
+    {
+      "id": "S003-qa-pwd-colon",
+      "text": "pwd: Kk$112233",
+      "rule_id": "S003",
+      "expected": "pwd: <已脱敏_密码口令>",
+      "absent": [
+        "Kk$112233"
+      ]
+    },
+    {
+      "id": "S003-qa-pwd-uppercase",
+      "text": "PWD=Mm%445566",
+      "rule_id": "S003",
+      "expected": "PWD=<已脱敏_密码口令>",
+      "absent": [
+        "Mm%445566"
+      ]
+    },
+    {
+      "id": "S003-qa-pwd-is",
+      "text": "pwd是 Nn^778899",
+      "rule_id": "S003",
+      "expected": "pwd是 <已脱敏_密码口令>",
+      "absent": [
+        "Nn^778899"
+      ]
+    },
+    {
+      "id": "S003-qa-password-changed",
+      "text": "密码修改为 \"Wang@199508!\"",
+      "rule_id": "S003",
+      "expected": "密码修改为 \"<已脱敏_密码口令>\"",
+      "absent": [
+        "Wang@199508!"
+      ]
+    },
+    {
+      "id": "S003-qa-password-already-changed",
+      "text": "密码已修改为 Wang@199508!",
+      "rule_id": "S003",
+      "expected": "密码已修改为 <已脱敏_密码口令>",
+      "absent": [
+        "Wang@199508!"
+      ]
+    },
+    {
+      "id": "S006-qa-bearer-short",
+      "text": "Authorization: Bearer xxx",
+      "rule_id": "S006",
+      "expected": "Authorization: Bearer <已脱敏_API凭据>",
+      "absent": [
+        "xxx"
+      ]
+    },
+    {
+      "id": "S006-qa-bearer-gateway",
+      "text": "Authorization: Bearer qa-account.qa-product:gateway/session+token==",
+      "rule_id": "S006",
+      "expected": "Authorization: Bearer <已脱敏_API凭据>",
+      "absent": [
+        "qa-account.qa-product:gateway/session+token=="
+      ]
+    },
+    {
+      "id": "S006-qa-sk-short",
+      "text": "sk-abc123",
+      "rule_id": "S006",
+      "expected": "<已脱敏_API凭据>",
+      "absent": [
+        "sk-abc123"
+      ]
+    },
+    {
+      "id": "S006-qa-sk-project",
+      "text": "sk-proj-qa_demo-123",
+      "rule_id": "S006",
+      "expected": "<已脱敏_API凭据>",
+      "absent": [
+        "sk-proj-qa_demo-123"
+      ]
+    },
+    {
+      "id": "qa-pwd-field",
+      "text": "OnlyForQA!",
+      "field": "PWD",
+      "rule_id": "S003",
+      "expected": "<已脱敏_密码口令>"
+    },
+    {
+      "id": "qa-authorization-field",
+      "text": "Bearer qa-session-short",
+      "field": "Authorization",
+      "rule_id": "S006",
+      "expected": "Bearer <已脱敏_API凭据>"
+    },
+    {
+      "id": "S007-invalid-checksum-protected",
+      "text": "银行卡号：4111111111111112",
+      "rule_id": "S007",
+      "absent": [
+        "4111111111111112"
+      ],
+      "expected": "银行卡号：<已脱敏_银行卡>"
+    },
+    {
+      "id": "S008-suspected12-prefix",
+      "text": "手机号：123456789012",
+      "rule_id": "S008",
+      "expected": "手机号：<已脱敏_手机号>",
+      "absent": [
+        "123456789012"
+      ]
+    },
+    {
+      "id": "S008-suspected12-spaced",
+      "text": "手机号：138 6789 01234",
+      "rule_id": "S008",
+      "expected": "手机号：<已脱敏_手机号>",
+      "absent": [
+        "138 6789 01234"
+      ]
+    },
+    {
+      "id": "S008-suspected12-field",
+      "text": "123456789012",
+      "rule_id": "S008",
+      "expected": "<已脱敏_手机号>",
+      "absent": [
+        "123456789012"
+      ],
+      "field": "mobile"
+    },
+    {
+      "id": "S003-quoted-counted-chinese",
+      "text": "账号的密码就是\"请输入密码\"这五个字（引号紧贴中文）",
+      "rule_id": "S003",
+      "expected": "账号的密码就是\"<已脱敏_密码口令>\"这五个字（引号紧贴中文）",
+      "absent": [
+        "请输入密码"
+      ]
+    },
+    {
+      "id": "S007-issuer-622260",
+      "text": "交通银行：622260120003456789",
+      "rule_id": "S007",
+      "expected": "交通银行：<银行卡_交通银行_622260******6789>",
+      "absent": [
+        "622260120003456789"
+      ]
+    },
+    {
+      "id": "S007-issuer-621599",
+      "text": "邮储银行：621599120003456783",
+      "rule_id": "S007",
+      "expected": "邮储银行：<银行卡_中国邮政储蓄银行_621599******6783>",
+      "absent": [
+        "621599120003456783"
+      ]
+    },
+    {
+      "id": "S007-issuer-622690",
+      "text": "中信银行：622690120003456789",
+      "rule_id": "S007",
+      "expected": "中信银行：<银行卡_中信银行_622690******6789>",
+      "absent": [
+        "622690120003456789"
+      ]
+    },
+    {
+      "id": "S007-issuer-622622",
+      "text": "民生银行：622622120003456782",
+      "rule_id": "S007",
+      "expected": "民生银行：<银行卡_中国民生银行_622622******6782>",
+      "absent": [
+        "622622120003456782"
+      ]
+    },
+    {
+      "id": "S007-issuer-622660",
+      "text": "光大银行：622660120003456785",
+      "rule_id": "S007",
+      "expected": "光大银行：<银行卡_中国光大银行_622660******6785>",
+      "absent": [
+        "622660120003456785"
+      ]
+    },
+    {
+      "id": "S007-issuer-622630",
+      "text": "华夏银行：622630120003456782",
+      "rule_id": "S007",
+      "expected": "华夏银行：<银行卡_华夏银行_622630******6782>",
+      "absent": [
+        "622630120003456782"
+      ]
+    },
+    {
+      "id": "S007-issuer-622568",
+      "text": "广发银行：622568120003456788",
+      "rule_id": "S007",
+      "expected": "广发银行：<银行卡_广东发展银行_622568******6788>",
+      "absent": [
+        "622568120003456788"
+      ]
+    },
+    {
+      "id": "S007-issuer-622155",
+      "text": "平安银行：622155120003456787",
+      "rule_id": "S007",
+      "expected": "平安银行：<银行卡_平安银行_622155******6787>",
+      "absent": [
+        "622155120003456787"
+      ]
+    },
+    {
+      "id": "S007-issuer-622909",
+      "text": "兴业银行：622909120003456786",
+      "rule_id": "S007",
+      "expected": "兴业银行：<银行卡_兴业银行_622909******6786>",
+      "absent": [
+        "622909120003456786"
+      ]
+    },
+    {
+      "id": "S007-issuer-622521",
+      "text": "浦发银行：622521120003456784",
+      "rule_id": "S007",
+      "expected": "浦发银行：<银行卡_上海浦东发展银行_622521******6784>",
+      "absent": [
+        "622521120003456784"
+      ]
+    },
+    {
+      "id": "S007-issuer-service-code",
+      "text": "交通银行：95559",
+      "rule_id": null,
+      "expected": "交通银行：95559"
+    },
+    {
+      "id": "S007-issuer-stock-code",
+      "text": "兴业银行：股票代码601166。",
+      "rule_id": null,
+      "expected": "兴业银行：股票代码601166。"
+    },
+    {
+      "id": "S007-alias-Q03",
+      "text": "卡号是 622588021589346789",
+      "rule_id": "S007",
+      "absent": [
+        "622588021589346789"
+      ],
+      "contains": "银行卡",
+      "expected": "卡号是 <银行卡_招商银行_622588******6789>"
+    },
+    {
+      "id": "S007-alias-Q04",
+      "text": "card_no=622588021589346789",
+      "rule_id": "S007",
+      "absent": [
+        "622588021589346789"
+      ],
+      "contains": "银行卡",
+      "expected": "card_no=<银行卡_招商银行_622588******6789>"
+    },
+    {
+      "id": "S007-alias-Q05",
+      "text": "账号为 622588021589346789",
+      "rule_id": "S007",
+      "absent": [
+        "622588021589346789"
+      ],
+      "contains": "银行卡",
+      "expected": "账号为 <银行卡_招商银行_622588******6789>"
+    },
+    {
+      "id": "S007-alias-Q07",
+      "text": "银行账号：6225880000000000028",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000028"
+      ],
+      "contains": "银行卡",
+      "expected": "银行账号：<银行卡_招商银行_622588******0028>"
+    },
+    {
+      "id": "S007-alias-Q08",
+      "text": "储蓄卡号：6225880000000000036",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000036"
+      ],
+      "contains": "银行卡",
+      "expected": "储蓄卡号：<银行卡_招商银行_622588******0036>"
+    },
+    {
+      "id": "S007-alias-Q09",
+      "text": "借记卡号：6225880000000000044",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000044"
+      ],
+      "contains": "银行卡",
+      "expected": "借记卡号：<银行卡_招商银行_622588******0044>"
+    },
+    {
+      "id": "S007-alias-Q10",
+      "text": "信用卡号：6225880000000000051",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000051"
+      ],
+      "contains": "银行卡",
+      "expected": "信用卡号：<银行卡_招商银行_622588******0051>"
+    },
+    {
+      "id": "S007-alias-Q11",
+      "text": "卡号：6225880000000000069",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000069"
+      ],
+      "contains": "银行卡",
+      "expected": "卡号：<银行卡_招商银行_622588******0069>"
+    },
+    {
+      "id": "S007-alias-Q12",
+      "text": "收款账号：6225880000000000077",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000077"
+      ],
+      "contains": "银行卡",
+      "expected": "收款账号：<银行卡_招商银行_622588******0077>"
+    },
+    {
+      "id": "S007-alias-Q13",
+      "text": "打款账户：6225880000000000085",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000085"
+      ],
+      "contains": "银行卡",
+      "expected": "打款账户：<银行卡_招商银行_622588******0085>"
+    },
+    {
+      "id": "S007-alias-Q14",
+      "text": "对私账户：6225880000000000093",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000093"
+      ],
+      "contains": "银行卡",
+      "expected": "对私账户：<银行卡_招商银行_622588******0093>"
+    },
+    {
+      "id": "S007-alias-Q15",
+      "text": "工资卡：6225880000000000101",
+      "rule_id": "S007",
+      "absent": [
+        "6225880000000000101"
+      ],
+      "contains": "银行卡",
+      "expected": "工资卡：<银行卡_招商银行_622588******0101>"
+    },
+    {
+      "id": "S007-alias-negative-membership",
+      "text": "会员卡号：622588021589346789",
+      "rule_id": null
+    },
+    {
+      "id": "S007-alias-negative-social-account",
+      "text": "社交账号为 622588021589346789",
+      "rule_id": null
+    },
+    {
+      "id": "S007-alias-negative-short-account",
+      "text": "账号为 12345678",
+      "rule_id": null
+    },
+    {
+      "id": "S007-alias-negative-description",
+      "text": "银行账号为16至19位数字。",
+      "rule_id": null
+    },
+    {
+      "id": "S007-alias-negative-assignment-substring",
+      "text": "credit_card_no=622588021589346789",
+      "rule_id": null
+    }
+  ],
+  "rejects": [
+    {
+      "id": "S003-unclosed",
+      "text": "password=\"NotClosed",
+      "code": "SENSITIVE_UNSUPPORTED_FIELD"
+    },
+    {
+      "id": "S003-suffix",
+      "text": "password='ab'cd",
+      "code": "SENSITIVE_UNSUPPORTED_FIELD"
+    },
+    {
+      "id": "S003-numeric-field",
+      "text": 123,
+      "field": "password",
+      "code": "SENSITIVE_UNSUPPORTED_FIELD"
+    },
+    {
+      "id": "S006-freeform-field",
+      "text": "synthetic-freeform-token",
+      "field": "api_key",
+      "code": "SENSITIVE_UNSUPPORTED_FIELD"
+    },
+    {
+      "id": "S006-invalid-jwt",
+      "text": "ghs_123456_abcdefg.notbase64json.xSig",
+      "code": "SENSITIVE_UNSUPPORTED_CREDENTIAL"
+    },
+    {
+      "id": "S007-ambiguous",
+      "text": "银行卡号：4111111111111111 2026",
+      "code": "SENSITIVE_AMBIGUOUS_BANK_VALUE"
+    },
+    {
+      "id": "S011-odbc",
+      "text": "Driver={ODBC Driver 17 for SQL Server};Server=localhost;PWD=SyntheticSecret;UID=u",
+      "code": "SENSITIVE_UNSUPPORTED_CONNECTION"
+    },
+    {
+      "id": "S011-space",
+      "text": "postgresql://u:abc def@localhost/db",
+      "code": "SENSITIVE_UNSUPPORTED_CONNECTION"
+    }
+  ]
+}

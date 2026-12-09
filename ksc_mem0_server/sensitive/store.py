@@ -21,7 +21,7 @@ import psycopg
 from ksc_mem0_server.runtime_settings import validate_product_id
 
 from .errors import CommitUnknown, SensitiveError
-from .rules import DEFINITIONS, canonical, validate_rows
+from .rules import DEFINITIONS, canonical, record_rule_ids, validate_rows
 from .schema import COLUMNS, check_schema, schema_sql
 
 logger = logging.getLogger(__name__)
@@ -231,9 +231,10 @@ class SensitiveStore:
             where.append("created_at < %s")
             args.append(end)
         if rules:
-            # JSONB @> 包含查询:hit_rules 数组含任一指定 rule_id 的记录。
-            where.append("(" + " OR ".join("hit_rules @> %s::jsonb" for _ in rules) + ")")
-            args.extend(json.dumps([{"rule_id": r}]) for r in rules)
+            # 展开父规则 ID 为子规则 ID(mem0_3 record_rule_ids),再 JSONB @> 包含查询。
+            expanded = record_rule_ids(rules)
+            where.append("(" + " OR ".join("hit_rules @> %s::jsonb" for _ in expanded) + ")")
+            args.extend(json.dumps([{"rule_id": r}]) for r in expanded)
         clause = " AND ".join(where)
         with self.transaction(stream=True) as cur:
             cur.execute(f"SELECT COUNT(*) FROM {self.records} WHERE {clause}", tuple(args))

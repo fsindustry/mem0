@@ -123,14 +123,17 @@ class ProductRuntime:
         if enabled not in ("true", "false"):
             raise ValueError("Invalid sensitive filter switch")
         secret = os.environ.get("SENSITIVE_HMAC_KEY")
-        runtime = SensitiveRuntime(
-            SensitiveStore(self.pool, self.product_id),
+        env_input_max = int(os.environ.get("SENSITIVE_INPUT_MAX_BYTES", "0")) or None
+        sensitive_kwargs = dict(
             enabled=enabled == "true",
             interval=float(os.environ.get("SENSITIVE_RULE_RELOAD_INTERVAL", "30")),
             config_interval=float(os.environ.get("CONFIG_RELOAD_INTERVAL", "30")),
             hmac_key=secret.encode() if secret else None,
             hmac_version=os.environ.get("SENSITIVE_HMAC_KEY_VERSION", "v1"),
         )
+        if env_input_max:
+            sensitive_kwargs["input_max_bytes"] = env_input_max
+        runtime = SensitiveRuntime(SensitiveStore(self.pool, self.product_id), **sensitive_kwargs)
         runtime.initialize()
         return runtime
 

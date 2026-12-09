@@ -14,7 +14,7 @@ from .observer import SensitiveObservation
 from .rule_cache import SensitiveRuleCache
 from .rules import fingerprint
 from .runtime_config import SensitiveRuntimeConfig
-from .sanitizer import SensitiveSanitizer
+from .sanitizer import DEFAULT_INPUT_MAX_BYTES, SensitiveSanitizer
 from .store import SensitiveStore
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,8 @@ class SensitiveRuntime:
         hmac_version="v1",
         config_store=None,
         config_interval=30,
+        input_max_bytes=DEFAULT_INPUT_MAX_BYTES,
+        input_max_bytes_provider=None,
     ):
         if type(enabled) is not bool:
             raise ValueError("Sensitive filter switch must be boolean")
@@ -64,7 +66,12 @@ class SensitiveRuntime:
         self.config = SensitiveRuntimeConfig(self.settings)
         self.cache = SensitiveRuleCache(store, interval=interval, dictionaries=dictionaries)
         self.sanitizer = SensitiveSanitizer(
-            self.cache.dictionaries, hmac_key=hmac_key, hmac_version=hmac_version, product_id=store.product_id
+            self.cache.dictionaries,
+            hmac_key=hmac_key,
+            hmac_version=hmac_version,
+            product_id=store.product_id,
+            input_max_bytes=input_max_bytes,
+            input_max_bytes_provider=input_max_bytes_provider,
         )
 
     def initialize(self):

@@ -95,6 +95,12 @@ class MemoryConfig(BaseModel):
         description="Max worker threads for the eventlog fanout pool (>= number of enabled fact strategies + 1).",
         default_factory=lambda: _get_env_int("EXTRACTION_MAX_WORKERS", 4),
     )
+    sensitive_input_max_bytes: int = Field(
+        description="脱敏前输入及处理后上下文的最大 UTF-8 字节数,支持热加载,超过整体返回 413,不截断接收。",
+        default_factory=lambda: _get_env_int("SENSITIVE_INPUT_MAX_BYTES", 4 * 1024 * 1024),
+        ge=1,
+        validate_default=True,
+    )
     retry_empty_extraction: bool = Field(
         description="Retry when LLM extraction returns an empty result.",
         default_factory=lambda: _get_env_bool("RETRY_EMPTY_EXTRACTION", True),

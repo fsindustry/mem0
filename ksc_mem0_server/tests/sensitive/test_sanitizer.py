@@ -1,13 +1,16 @@
+# ruff: noqa: E731
 import base64
 import json
 from datetime import date
 
 import pytest
 from ksc_mem0_server.sensitive.errors import SensitiveError
-from ksc_mem0_server.sensitive.sanitizer import MAX_BYTES, SensitiveSanitizer, truncate
+from ksc_mem0_server.sensitive.sanitizer import (
+    DEFAULT_INPUT_MAX_BYTES,
+    SensitiveSanitizer,
+    truncate,
+)
 from ksc_mem0_server.sensitive.validators import github_app_token_check, id_ok, luhn_ok
-
-pytest_plugins = ("ksc_mem0_server.tests.sensitive_conftest",)
 
 
 def process(runtime, text):
@@ -15,23 +18,61 @@ def process(runtime, text):
     return result, result.fields["messages"][0]["content"]
 
 
+def test_context_joins_filtered_values_without_field_headers(runtime):
+    fields = {
+        "messages": [
+            {"role": "user", "content": "😀手机号：13812345678"},
+            {"role": "assistant", "content": "这是上下文"},
+        ],
+        "metadata": {"z": ["结尾", "手机号：13912345678"], "a": {"password": "synthetic"}},
+    }
+    result = runtime.sanitizer.prepare_fields(fields, runtime.cache.snapshot())
+    parts = [
+        "😀手机号：<手机号_138****5678>",
+        "这是上下文",
+        "<已脱敏_密码口令>",
+        "结尾",
+        "手机号：<手机号_139****5678>",
+    ]
+    assert result.context == "\n\n".join(parts)
+    assert [m["role"] for m in result.fields["messages"]] == ["user", "assistant"]
+    assert result.fields["metadata"]["a"]["password"] == parts[2]
+    assert result.fields["metadata"]["z"] == parts[3:]
+    assert result.total_hits == 3 and len(result.spans) == 3
+    assert [result.context[s["start"] : s["end"]] for s in result.spans] == [
+        "<手机号_138****5678>",
+        "<已脱敏_密码口令>",
+        "<手机号_139****5678>",
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["[messages[0].content]\n", "【敏感过滤人工验收 synthetic-batch-S007】\n"])
+def test_literal_prefix_in_original_content_is_preserved(runtime, prefix):
+    prepared, safe = process(runtime, prefix + "😀手机号：13812345678")
+    row = runtime.store.get_record(prepared.observer.record_id)
+    assert row["sanitized_context"] == safe == prefix + "😀手机号：<手机号_138****5678>"
+    assert len(row["hit_spans"]) == 1
+    span = row["hit_spans"][0]
+    assert row["sanitized_context"][span["start"] : span["end"]] == "<手机号_138****5678>"
+
+
 @pytest.mark.parametrize(
     "value,rule",
     [
         ("110101199003158814", "S001"),
-        ("LTAI" + "A" * 16, "S004.01"),
-        ("AKID" + "A" * 32, "S004.02"),
-        ("ALTAK-" + "A" * 21, "S004.03"),
-        ("JDC_" + "A" * 28, "S004.04"),
-        ("AKLT" + "A" * 20, "S004.05"),
-        ("AKIA" + "A" * 16, "S004.06"),
-        ("ASIA" + "A" * 16, "S004.06"),
-        ("AIza" + "A" * 35, "S006.01"),
-        ("ya29." + "A" * 24, "S006.02"),
-        ("amzn.mws." + "a" * 8 + "-" + "-".join(["a" * 4] * 3) + "-" + "a" * 12, "S006.03"),
-        ("github_pat_" + "A" * 40, "S006.04"),
+        ("LTAI" + "A" * 16, "S004"),
+        ("AKID" + "A" * 32, "S004"),
+        ("ALTAK-" + "A" * 21, "S004"),
+        ("JDC_" + "A" * 28, "S004"),
+        ("AKLT" + "A" * 20, "S004"),
+        ("AKIA" + "A" * 16, "S004"),
+        ("ASIA" + "A" * 16, "S004"),
+        ("AIza" + "A" * 35, "S006"),
+        ("ya29." + "A" * 24, "S006"),
+        ("amzn.mws." + "a" * 8 + "-" + "-".join(["a" * 4] * 3) + "-" + "a" * 12, "S006"),
+        ("github_pat_" + "A" * 40, "S006"),
         *[
-            (prefix + "A" * 36, f"S006.0{n}")
+            (prefix + "A" * 36, "S006")
             for prefix, n in [("ghp_", 5), ("gho_", 6), ("ghu_", 7), ("ghs_", 8), ("ghr_", 9)]
         ],
     ],
@@ -69,11 +110,37 @@ def test_unlabelled_digits_are_outside_declared_scope(runtime, raw):
 
 
 @pytest.mark.parametrize(
+    "raw,plain,expected_mask,rule_id",
+    [
+        ("工资卡号为5555 5555 5555 4444。", "5555 5555 5555 4444", "<银行卡_未知银行_555555******4444>", "S007"),
+        ("工资卡号=62258812345678905。", "62258812345678905", "<银行卡_招商银行_622588******8905>", "S007"),
+        ("我的手机号码为13812345678。", "13812345678", "<手机号_138****5678>", "S008"),
+        ("手机号=13812345678。", "13812345678", "<手机号_138****5678>", "S008"),
+        ("银行卡号为 62258812345678905。", "62258812345678905", "<银行卡_招商银行_622588******8905>", "S007"),
+    ],
+)
+def test_labels_accept_copular_connection_words(runtime, raw, plain, expected_mask, rule_id):
+    """完整保护明确标签后的值，并保留引导词、标点、上下文与准确命中信息。"""
+    prepared, text = process(runtime, raw)
+    assert text == raw.replace(plain, expected_mask)
+    assert plain not in text
+    assert prepared.observer is not None
+    row = runtime.store.get_record(prepared.observer.record_id)
+    assert row["status"] == "FILTERED" and row["sanitized_context"] == text
+    assert [(h["rule_id"], h["hit_count"]) for h in row["hit_rules"]] == [(rule_id, 1)]
+    assert len(row["hit_spans"]) == 1
+    span = row["hit_spans"][0]
+    assert text[span["start"] : span["end"]] == expected_mask
+
+
+@pytest.mark.parametrize(
     "value", ["4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782 822463 10005"]
 )
 def test_supported_bank_groups(runtime, value):
     _, text = process(runtime, f"银行卡号：{value}。")
-    assert value not in text and "<已脱敏_银行卡>" in text
+    digits = value.replace(" ", "").replace("-", "")
+    assert text == f"银行卡号：<银行卡_未知银行_{digits[:6]}******{digits[-4:]}>。"
+    assert value not in text
 
 
 @pytest.mark.parametrize(
@@ -83,7 +150,6 @@ def test_supported_bank_groups(runtime, value):
         "4111111111111111 2026",
         "4111 1111 1111 1111 2026",
         "4111--1111-1111-1111",
-        "4111111111111112",
     ],
 )
 def test_ambiguous_bank_values_reject_before_admission(runtime, value):
@@ -205,15 +271,13 @@ def test_metadata_recursion_integer_phone_alias_and_no_input_mutation(runtime):
     prepared = runtime.prepare_fields(fields, source="v3")
     assert json.dumps(fields) == before
     assert prepared.fields["metadata"]["nested"][0]["phone_number"] == "<手机号_138****5678>"
-    assert prepared.fields["metadata"]["API_KEY"].startswith("<API凭证_")
+    assert prepared.fields["metadata"]["API_KEY"] == "<已脱敏_API凭据>"
     assert prepared.fields["prompt"] == "手机号：<手机号_138****5678>"
 
 
 @pytest.mark.parametrize(
     "metadata",
     [
-        {"password": "plain secret"},
-        {"api_key": "sk-proj-unknown"},
         {"phone_number": 1.3},
         {"phone_number": {}},
         {"phone_number": True},
@@ -252,7 +316,7 @@ def test_record_failure_never_accepts_business_input_or_leaks_error(runtime):
 
 def test_input_and_expanded_output_capacity_are_independent(runtime):
     with pytest.raises(SensitiveError) as error:
-        process(runtime, "x" * MAX_BYTES)
+        process(runtime, "x" * DEFAULT_INPUT_MAX_BYTES)
     assert error.value.status == 413
     sanitizer = SensitiveSanitizer()
     snapshot = runtime.cache.snapshot()
@@ -309,8 +373,7 @@ def test_credential_does_not_redact_a_valid_prefix_of_invalid_longer_token(runti
 
 
 def test_jwt_old_new_and_exactly_40_char_branch(runtime):
-    def segment(x):
-        return base64.urlsafe_b64encode(json.dumps(x).encode()).decode().rstrip("=")
+    segment = lambda x: base64.urlsafe_b64encode(json.dumps(x).encode()).decode().rstrip("=")
     good = f"ghs_1_{segment({})}.{segment({})}.c2ln"
     assert github_app_token_check(good)
     assert process(runtime, good)[0].observer is not None
@@ -343,9 +406,9 @@ def test_prose_sentence_period_does_not_hide_a_valid_credential(runtime, value):
 
 
 def test_explicit_credential_field_still_requires_the_whole_value(runtime):
-    with pytest.raises(SensitiveError) as error:
-        runtime.prepare_fields({"metadata": {"api_key": "ghp_" + "A" * 36 + "."}}, source="v1")
-    assert error.value.code == "SENSITIVE_UNSUPPORTED_FIELD"
+    prepared = runtime.prepare_fields({"metadata": {"api_key": "ghp_" + "A" * 36 + "."}}, source="v1")
+    assert prepared.fields["metadata"]["api_key"] == "<已脱敏_API凭据>"
+    assert prepared.observer is not None
 
 
 @pytest.mark.parametrize(
@@ -363,6 +426,6 @@ def test_recognized_unsupported_driver_grammars_reject(runtime, value):
     assert error.value.code == "SENSITIVE_UNSUPPORTED_CONNECTION"
 
 
-def test_lone_password_assignment_does_not_claim_semantic_detection(runtime):
+def test_lone_password_assignment_is_conservatively_filtered(runtime):
     prepared, text = process(runtime, "password=example")
-    assert text == "password=example" and prepared.observer is None
+    assert text == "password=<已脱敏_密码口令>" and prepared.observer is not None

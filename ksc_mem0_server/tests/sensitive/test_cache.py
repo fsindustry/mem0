@@ -8,8 +8,6 @@ from ksc_mem0_server.sensitive import SensitiveRuntime
 from ksc_mem0_server.sensitive.errors import CommitUnknown, SensitiveError
 from ksc_mem0_server.sensitive.rule_cache import SensitiveRuleCache
 
-pytest_plugins = ("ksc_mem0_server.tests.sensitive_conftest",)
-
 
 def test_cached_requests_never_reload_or_inspect_schema(runtime):
     loads = runtime.store.loads
@@ -31,7 +29,7 @@ def test_reload_failures_keep_last_valid_snapshot_without_age_expiry(runtime):
     assert runtime.cache.describe()["last_reload_error"] == "SENSITIVE_POLICY_UNAVAILABLE"
 
 
-@pytest.mark.parametrize("corruption", ["empty", "missing", "definition", "invalid_status", "enable_extension"])
+@pytest.mark.parametrize("corruption", ["empty", "missing", "definition", "invalid_status", "tampered_capability"])
 def test_invalid_complete_rule_set_invalidates_without_partial_publication(runtime, corruption):
     before = runtime.cache.snapshot()
     if corruption == "empty":
@@ -39,11 +37,11 @@ def test_invalid_complete_rule_set_invalidates_without_partial_publication(runti
     elif corruption == "missing":
         runtime.store.rows.pop()
     elif corruption == "definition":
-        runtime.store.rows[0]["pattern"] = ".*"
+        runtime.store.rows[0]["matchers"] = "[]"
     elif corruption == "invalid_status":
         runtime.store.rows[0]["status"] = 5
     else:
-        next(r for r in runtime.store.rows if r["rule_id"] == "S003")["status"] = 1
+        next(r for r in runtime.store.rows if r["rule_id"] == "S003")["executable"] = 0
     with pytest.raises(SensitiveError):
         runtime.cache.reload()
     with pytest.raises(SensitiveError):
@@ -130,7 +128,7 @@ def test_concurrent_readers_only_observe_whole_snapshots(runtime):
         [{"rule_id": "S001", "status": 2}],
         [{"rule_id": "S001", "status": True}],
         [{"rule_id": "S007", "status": 0}, {"rule_id": "unknown", "status": 0}],
-        [{"rule_id": "S007", "status": 0}, {"rule_id": "S003", "status": 1}],
+        [{"rule_id": "S007", "status": 0}, {"rule_id": "S009", "status": 1}],
     ],
 )
 def test_invalid_batch_does_not_partially_change_persisted_or_cached_rules(runtime, updates):
@@ -195,7 +193,7 @@ def test_invalid_refresh_interval(runtime, value):
         SensitiveRuleCache(runtime.store, interval=value)
 
 
-def test_invalid_optional_dictionaries_fall_back_to_complete_replacement(runtime):
+def test_invalid_optional_dictionaries_keep_validated_identity_attributes(runtime):
     from ksc_mem0_server.sensitive.sanitizer import SensitiveSanitizer
 
     cache = SensitiveRuleCache(
@@ -204,4 +202,4 @@ def test_invalid_optional_dictionaries_fall_back_to_complete_replacement(runtime
     cache.reload()
     sanitizer = SensitiveSanitizer(cache.dictionaries)
     result = sanitizer.prepare_fields({"text": "110101199003158814"}, cache.snapshot())
-    assert result.fields["text"] == "<已脱敏_身份证>"
+    assert result.fields["text"] == "<身份证_地区:未知地区_出生:1990年_性别:男_尾号8814>"
