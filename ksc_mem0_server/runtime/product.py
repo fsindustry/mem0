@@ -224,7 +224,8 @@ class ProductRuntime:
             self.summary_task_store, self.summary_store, self.summary_strategy_store, reviewer
         )
         self.summary_publisher = SummaryPublisher(
-            self.summary_task_store, _get_global_queue(), self.product_id
+            self.summary_task_store, _get_global_queue(), self.product_id,
+            enabled_check=lambda: getattr(self.facts.config, "summary_enabled", True),
         )
         register_summary_handler(self.summary_runtime)
 
@@ -242,7 +243,8 @@ class ProductRuntime:
         self.profile_gate = ProfileEnqueueGate()
         self.profile_buffer = ProfilePendingBuffer()
         self.profile_publisher = ProfilePublisher(
-            self.profile_task_store, self.profile_gate, _get_global_queue(), self.product_id
+            self.profile_task_store, self.profile_gate, _get_global_queue(), self.product_id,
+            enabled_check=lambda: getattr(self.facts.config, "profile_enabled", True),
         )
         register_profile_handler(self.profile_runtime, self.profile_gate, self.profile_buffer)
 

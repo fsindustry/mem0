@@ -11,15 +11,18 @@ logger = logging.getLogger(__name__)
 
 
 class ProfilePublisher:
-    def __init__(self, task_store, enqueue_gate, queue, product_id: str, interval: float = 60.0) -> None:
+    def __init__(self, task_store, enqueue_gate, queue, product_id: str, interval: float = 60.0, enabled_check=None) -> None:
         self._tasks = task_store
         self._gate = enqueue_gate
         self._queue = queue
         self.product_id = product_id
         self._interval = interval
+        self._enabled_check = enabled_check  # callable() -> bool,None 表示不守卫
 
     def publish_round(self) -> int:
         """扫 due 事件,对每个 (user, strategy) 经 gate 去重后入队。返回入队数。"""
+        if self._enabled_check is not None and not self._enabled_check():
+            return 0
         due = self._tasks.due(limit=100)
         enqueued = 0
         for d in due:

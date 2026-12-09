@@ -109,6 +109,14 @@ class MemoryConfig(BaseModel):
         description="Enable the failure compensation scanner loop.",
         default_factory=lambda: _get_env_bool("EXTRACTION_COMPENSATION_ENABLED", True),
     )
+    profile_enabled: bool = Field(
+        description="Enable profile generation scheduling (publisher scans + enqueues review tasks).",
+        default_factory=lambda: _get_env_bool("PROFILE_ENABLED", True),
+    )
+    summary_enabled: bool = Field(
+        description="Enable summary generation scheduling (publisher scans + enqueues review tasks).",
+        default_factory=lambda: _get_env_bool("SUMMARY_ENABLED", True),
+    )
     add_timing_logging: bool = Field(
         description="Log per-stage timing for the add pipeline.",
         default_factory=lambda: _get_env_bool("ADD_TIMING_LOGGING", False),
