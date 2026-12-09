@@ -32,6 +32,8 @@ class AddRequest(BaseModel):
     infer: bool = True
     memory_type: Optional[str] = None
     prompt: Optional[str] = None
+    # 单次提取指令别名(对齐 V3 custom_instructions 契约),未传沿用全局策略。
+    custom_instructions: Optional[str] = None
 
 
 class SearchRequest(BaseModel):
@@ -92,7 +94,7 @@ def add_memories(req: AddRequest, runtime: ProductRuntime = Depends(get_runtime)
         metadata=prepared.fields.get("metadata"),
         infer=req.infer,
         memory_type=req.memory_type,
-        prompt=req.prompt or runtime.get_fact_prompt(),
+        prompt=req.prompt or req.custom_instructions or runtime.get_fact_prompt(),
     )
     # 审计关联:把产出的 episode/fact ID 关联到脱敏记录(sync 路径覆盖全部产出)
     if prepared.observer is not None:
@@ -121,20 +123,93 @@ def list_memories(
 
 @router.get("/memories/{memory_id}", summary="Get a memory")
 def get_memory(memory_id: str, runtime: ProductRuntime = Depends(get_runtime)):
-    return runtime.facts.get(memory_id)
+    existing, _mtype = _resolve_memory(runtime, memory_id)
+    if existing is None:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return existing
 
 
 @router.put("/memories/{memory_id}", summary="Update a memory")
 def update_memory(memory_id: str, req: UpdateRequest, runtime: ProductRuntime = Depends(get_runtime)):
+    # 跨 fact/profile/summary 查找:fact 走 SDK update;profile/summary 走原 upsert(重 embed)。
+    existing, mtype = _resolve_memory(runtime, memory_id)
+    if existing is None:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="Memory not found")
+
     fields = {k: v for k, v in {"text": req.data, "metadata": req.metadata}.items() if v is not None}
     if fields:
         prepared = runtime.sensitive.prepare_fields(fields, source="update")
-        return runtime.facts.update(memory_id, data=prepared.fields.get("text"), metadata=prepared.fields.get("metadata"))
-    return runtime.facts.update(memory_id, data=req.data, metadata=req.metadata)
+    else:
+        prepared = None
+
+    if mtype in ("profile", "summary"):
+        return _update_profile_summary(runtime, memory_id, existing, mtype, req, prepared)
+
+    return runtime.facts.update(
+        memory_id,
+        data=prepared.fields.get("text") if prepared else req.data,
+        metadata=prepared.fields.get("metadata") if prepared else req.metadata,
+    )
+
+
+def _resolve_memory(runtime: ProductRuntime, memory_id: str):
+    """跨 fact(episode+atomic)/profile/summary 按 id 查找,返回 (existing, mtype) 或 (None, None)。
+
+    fact 复用 facts.get(内部跨 episode+atomic);profile/summary 各查各自 store。
+    """
+    fact_mem = runtime.facts.get(memory_id)
+    if fact_mem is not None:
+        return fact_mem, "fact"
+    for store_attr, mtype in (("profile_store", "profile"), ("summary_store", "summary")):
+        store = getattr(runtime, store_attr, None)
+        if store is None:
+            continue
+        item = store.get(memory_id)
+        if item is not None:
+            return item, mtype
+    return None, None
+
+
+def _update_profile_summary(runtime: ProductRuntime, memory_id, existing, mtype, req, prepared):
+    """profile/summary 原地 upsert(重 embed),不走 COW 重发布。
+
+    feat 的 publish 不做整 snapshot 替换(旧条目残留),单条原 upsert 不破坏其他条目。
+    """
+    from datetime import datetime, timezone
+
+    payload = dict(existing.get("payload") or existing or {})
+    new_text = prepared.fields.get("text") if prepared else req.data
+    if new_text is not None:
+        payload["data"] = new_text
+        payload["text"] = new_text
+    if prepared and prepared.fields.get("metadata"):
+        payload.update(prepared.fields["metadata"])
+    elif req.metadata:
+        payload.update(req.metadata)
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    store = runtime.profile_store if mtype == "profile" else runtime.summary_store
+    vector = runtime.facts.embedding_model.embed(payload["data"], "update")
+    store.upsert([memory_id], [vector], [payload])
+    return {"message": f"{mtype} memory updated", "id": memory_id}
 
 
 @router.delete("/memories/{memory_id}", summary="Delete a memory")
 def delete_memory(memory_id: str, runtime: ProductRuntime = Depends(get_runtime)):
+    # 跨 fact/profile/summary 删除:fact 走 SDK delete;profile/summary 走 store.delete。
+    existing, mtype = _resolve_memory(runtime, memory_id)
+    if existing is None:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="Memory not found")
+    if mtype in ("profile", "summary"):
+        store = runtime.profile_store if mtype == "profile" else runtime.summary_store
+        store.delete([memory_id])
+        return {"message": f"{mtype} memory deleted", "id": memory_id}
     return runtime.facts.delete(memory_id)
 
 
