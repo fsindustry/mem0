@@ -105,7 +105,34 @@ class ProductRuntime:
         self._build_summary_runtime()
         self._build_digests_runtime()
         self._build_shared_space_runtime()
+        self.sensitive = self._build_sensitive()
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
+
+    def _build_sensitive(self):
+        """per-product SensitiveRuntime(替代 mem0_3 全局 _RUNTIME 单例)。
+
+        每个 product 独立持有自己的 SensitiveRuntime(连自己的 pool、product_id),避免
+        全局单例被后安装 product 覆盖导致跨 product 串库。默认关闭(SENSITIVE_FILTER_ENABLED),
+        关闭时 prepare_fields 原样返回 fields 零副作用。
+        """
+        import os
+
+        from ..sensitive import SensitiveRuntime, SensitiveStore
+
+        enabled = os.environ.get("SENSITIVE_FILTER_ENABLED", "false").lower()
+        if enabled not in ("true", "false"):
+            raise ValueError("Invalid sensitive filter switch")
+        secret = os.environ.get("SENSITIVE_HMAC_KEY")
+        runtime = SensitiveRuntime(
+            SensitiveStore(self.pool, self.product_id),
+            enabled=enabled == "true",
+            interval=float(os.environ.get("SENSITIVE_RULE_RELOAD_INTERVAL", "30")),
+            config_interval=float(os.environ.get("CONFIG_RELOAD_INTERVAL", "30")),
+            hmac_key=secret.encode() if secret else None,
+            hmac_version=os.environ.get("SENSITIVE_HMAC_KEY_VERSION", "v1"),
+        )
+        runtime.initialize()
+        return runtime
 
     def _build_shared_space_runtime(self) -> None:
         ensure_shared_space_schema(self.pool)

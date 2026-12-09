@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ksc_mem0_server.auth import get_runtime as require_product_auth
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from . import SOURCES, get_runtime
+from . import SOURCES
 from .errors import CommitUnknown, SensitiveConfigCommitUnknown, SensitiveError
 from .rules import fingerprint, rules_revision, validate_rows
 from .sanitizer import truncate
@@ -52,29 +52,27 @@ async def invoke(function, *args, **kwargs):
         raise HTTPException(503, "Sensitive service unavailable") from None
 
 
-def runtime():
-    try:
-        return get_runtime()
-    except SensitiveError:
-        raise HTTPException(503, "Sensitive runtime not initialized") from None
+def runtime(product_runtime):
+    """per-product SensitiveRuntime(来自 ProductRuntime.sensitive,替代全局 _RUNTIME 单例)。"""
+    return product_runtime.sensitive
 
 
 @router.get("/config/", summary="Get sensitive filter switch")
 async def get_config(product_runtime=Depends(require_product_auth)):
     """Read the persisted product switch; effective_* describes this process's matching cache."""
-    current = runtime()
+    current = runtime(product_runtime)
     return {**(await invoke(current.config.read)), "ruleset_version": current.cache.ruleset_version}
 
 
 @router.put("/config/", summary="Update sensitive filter switch")
 async def update_config(body: SwitchRequest, product_runtime=Depends(require_product_auth)):
-    """Commit the product switch before refreshing this process; other instances poll MySQL."""
-    current = runtime()
+    """Commit the product switch before refreshing this process; other instances poll the DB."""
+    current = runtime(product_runtime)
     return await invoke(current.config.update, body.status)
 
 
-def list_rule_snapshot():
-    current = runtime()
+def list_rule_snapshot(product_runtime):
+    current = runtime(product_runtime)
     # Both reads share a database transaction. Management responses must not
     # depend on this process's potentially older business-matching caches.
     with current.store.transaction() as cur:
@@ -125,14 +123,14 @@ def list_rule_snapshot():
 
 @router.get("/rules/", summary="List sensitive rules")
 async def list_rules(product_runtime=Depends(require_product_auth)):
-    """Read rules and switch from MySQL; cache is diagnostic only, not the result source."""
-    return await invoke(list_rule_snapshot)
+    """Read rules and switch from the DB; cache is diagnostic only, not the result source."""
+    return await invoke(list_rule_snapshot, product_runtime)
 
 
 @router.get("/rules/{rule_id}/", summary="Get a sensitive rule")
 async def get_rule(rule_id: str, product_runtime=Depends(require_product_auth)):
-    """Read one rule from MySQL, including disabled rules; unknown IDs return 404."""
-    result = await invoke(list_rule_snapshot)
+    """Read one rule from the DB, including disabled rules; unknown IDs return 404."""
+    result = await invoke(list_rule_snapshot, product_runtime)
     row = next((row for row in result.pop("results") if row["rule_id"] == rule_id), None)
     if row is None:
         raise HTTPException(404, "Sensitive rule not found")
@@ -141,12 +139,12 @@ async def get_rule(rule_id: str, product_runtime=Depends(require_product_auth)):
 
 @router.put("/rules/", summary="Update sensitive rules status")
 async def update_rules(body: list[RuleUpdate], product_runtime=Depends(require_product_auth)):
-    return await invoke(runtime().cache.update, [r.model_dump() for r in body])
+    return await invoke(runtime(product_runtime).cache.update, [r.model_dump() for r in body])
 
 
 @router.post("/cache/reload/", summary="Reload sensitive rules cache")
 async def reload_cache(product_runtime=Depends(require_product_auth)):
-    current = runtime()
+    current = runtime(product_runtime)
     await invoke(current.settings.reload)
     result = await invoke(current.cache.reload)
     return {
@@ -190,7 +188,7 @@ def record_filters(start_date, end_date, status, source, rule_id):
     }
 
 
-def format_record(record, *, detail=False):
+def format_record(record, *, detail=False, product_runtime=None):
     result = {
         k: v
         for k, v in record.items()
@@ -207,7 +205,7 @@ def format_record(record, *, detail=False):
         result["hit_spans"] = spans
         result["related_memories"] = []
         for target in record.get("related_targets") or []:
-            availability = target_availability(target, record)
+            availability = target_availability(target, record, product_runtime)
             preview = target.get("preview") if availability == "available" else None
             result["related_memories"].append(
                 {
@@ -230,27 +228,25 @@ def format_record(record, *, detail=False):
     return result
 
 
-def target_availability(target, record):
+def target_availability(target, record, product_runtime):
     # Resolve existence only; never put live target text into the response.
     try:
-        from ksc_mem0_server.api import main
-
         kind, identity = target["memory_type"], target["memory_id"]
         if kind in ("episode", "fact", "raw"):
-            value, _ = main.get_memory_instance()._resolve_store(identity)
+            value, _ = product_runtime.facts._resolve_store(identity)
         elif kind == "profile":
-            value = main.PROFILE_STORE.get(identity)
+            value = product_runtime.profile_store.get(identity)
         elif kind == "summary":
-            value = main.SUMMARY_VECTOR_STORE.get(identity)
+            value = product_runtime.summary_store.get(identity)
         elif kind == "memscene":
-            value = main.MEMSCENE_STORE.get(identity)
+            value = product_runtime.memscene_store.get(identity)
         elif kind == "shared":
-            value = main.SHARED_VECTOR_STORE.get(identity)
+            value = product_runtime.shared_vector_store.get(identity)
         elif kind == "shared_rule":
-            value = main.SHARED_SPACE_STORE.get_rule(record["scope_space_id"], identity)
+            value = product_runtime.shared_space_store.get_rule(record["scope_space_id"], identity)
         elif kind == "feedback":
             # This store deliberately hides read failures as [], so absence is unverifiable.
-            values = main.DIGESTS_FEEDBACK_STORE.list(
+            values = product_runtime.digests_feedback_store.list(
                 "user" if record.get("scope_user_id") else "agent",
                 record.get("scope_user_id") or record.get("scope_agent_id"),
             )
@@ -275,8 +271,8 @@ async def list_records(
 ):
     def load():
         options = record_filters(start_date, end_date, status, source, rule_id)
-        total, rows = runtime().store.list_records(page=page, page_size=page_size, **options)
-        return {"total": total, "page": page, "page_size": page_size, "items": [format_record(r) for r in rows]}
+        total, rows = runtime(product_runtime).store.list_records(page=page, page_size=page_size, **options)
+        return {"total": total, "page": page, "page_size": page_size, "items": [format_record(r, product_runtime=product_runtime) for r in rows]}
 
     return await invoke(load)
 
@@ -284,9 +280,9 @@ async def list_records(
 @router.get("/records/{record_id}/", summary="Get a sensitive record")
 async def get_record(record_id: str, product_runtime=Depends(require_product_auth)):
     def load():
-        record = runtime().store.get_record(record_id)
+        record = runtime(product_runtime).store.get_record(record_id)
         if record is None:
             raise SensitiveError("SENSITIVE_RECORD_NOT_FOUND", 404)
-        return format_record(record, detail=True)
+        return format_record(record, detail=True, product_runtime=product_runtime)
 
     return await invoke(load)

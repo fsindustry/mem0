@@ -75,16 +75,30 @@ def _messages_payload(messages: list[MessageIn] | str) -> list[dict[str, Any]] |
 
 @router.post("/memories", summary="Add memories")
 def add_memories(req: AddRequest, runtime: ProductRuntime = Depends(get_runtime)):
-    return runtime.facts.add(
-        _messages_payload(req.messages),
+    messages = _messages_payload(req.messages)
+    # sanitizer 对 "messages" key 逐条取 content 脱敏;字符串归一化为单条 message
+    if isinstance(messages, str):
+        messages = [{"role": "user", "content": messages}]
+    fields = {"messages": messages}
+    if req.metadata:
+        fields["metadata"] = req.metadata
+    scope = {"user_id": req.user_id, "agent_id": req.agent_id, "run_id": req.run_id}
+    prepared = runtime.sensitive.prepare_fields(fields, source="v1", scope=scope)
+    result = runtime.facts.add(
+        prepared.fields["messages"],
         user_id=req.user_id,
         agent_id=req.agent_id,
         run_id=req.run_id,
-        metadata=req.metadata,
+        metadata=prepared.fields.get("metadata"),
         infer=req.infer,
         memory_type=req.memory_type,
         prompt=req.prompt or runtime.get_fact_prompt(),
     )
+    # 审计关联:把产出的 episode/fact ID 关联到脱敏记录(sync 路径覆盖全部产出)
+    if prepared.observer is not None:
+        kind = "episode" if getattr(runtime.facts, "_atomic_fact_enabled", False) and req.infer else "raw"
+        prepared.observer.result(result, kind)
+    return result
 
 
 @router.post("/search", summary="Search memories")
@@ -112,6 +126,10 @@ def get_memory(memory_id: str, runtime: ProductRuntime = Depends(get_runtime)):
 
 @router.put("/memories/{memory_id}", summary="Update a memory")
 def update_memory(memory_id: str, req: UpdateRequest, runtime: ProductRuntime = Depends(get_runtime)):
+    fields = {k: v for k, v in {"text": req.data, "metadata": req.metadata}.items() if v is not None}
+    if fields:
+        prepared = runtime.sensitive.prepare_fields(fields, source="update")
+        return runtime.facts.update(memory_id, data=prepared.fields.get("text"), metadata=prepared.fields.get("metadata"))
     return runtime.facts.update(memory_id, data=req.data, metadata=req.metadata)
 
 

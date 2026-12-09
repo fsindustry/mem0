@@ -10,6 +10,7 @@ from .profile import router as profile_router
 from .shared_spaces import router as shared_spaces_router
 from .strategies import router as strategies_router
 from .summary import router as summary_router
+from ..sensitive.api import router as sensitive_router
 
 api_router = APIRouter()
 api_router.include_router(memories_router)
@@ -20,5 +21,6 @@ api_router.include_router(summary_router)
 api_router.include_router(extraction_router)
 api_router.include_router(digests_router)
 api_router.include_router(shared_spaces_router)
+api_router.include_router(sensitive_router)
 
 __all__ = ["api_router"]
