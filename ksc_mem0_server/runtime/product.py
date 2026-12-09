@@ -422,6 +422,13 @@ class ProductRuntime:
                 self.digests_lease.release()
         except Exception:
             logger.exception("Digest lease release failed: %s", self.product_id)
+        for rt_name, rt in (("profile", getattr(self, "profile_runtime", None)),
+                            ("summary", getattr(self, "summary_runtime", None))):
+            try:
+                if rt is not None and getattr(rt, "lease_renewer", None) is not None:
+                    rt.lease_renewer.join(2)
+            except Exception:
+                logger.exception("%s lease renewer stop failed: %s", rt_name, self.product_id)
         try:
             if self.facts:
                 self.facts.close()

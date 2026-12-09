@@ -8,11 +8,10 @@
 """
 
 import logging
-import threading
-import time
 import uuid
 from datetime import datetime, timezone
 
+from ..review_heartbeat import ReviewLeaseHeartbeat, ReviewLeaseRenewer
 from .review import (
     ProfileReviewConfig,
     apply_profile_updates,
@@ -33,42 +32,6 @@ class LeaseLost(Exception):
     pass
 
 
-class LeaseHeartbeat:
-    """租约心跳:后台线程定期续租约,超时/丢失抛 LeaseLost。"""
-
-    def __init__(self, tasks, run, lease_seconds: int = 120, timeout: int = 900):
-        self.tasks = tasks
-        self.run = run
-        self.lease_seconds = lease_seconds
-        self.stop = threading.Event()
-        self.lost = threading.Event()
-        self.deadline = time.monotonic() + timeout
-        self.thread = threading.Thread(target=self._loop, name="profile-lease-heartbeat", daemon=True)
-
-    def _loop(self):
-        interval = max(5, self.lease_seconds // 4)
-        while not self.stop.wait(interval):
-            try:
-                self.check()
-                self.tasks.heartbeat(self.run)
-            except Exception:
-                self.lost.set()
-                return
-
-    def check(self):
-        if self.lost.is_set() or time.monotonic() >= self.deadline:
-            raise LeaseLost("Profile heartbeat failed")
-
-    def __enter__(self):
-        self.tasks.heartbeat(self.run)
-        self.thread.start()
-        return self
-
-    def __exit__(self, *_):
-        self.stop.set()
-        self.thread.join(timeout=1)
-
-
 class ProfileRuntime:
     """单 product 的画像生成协调器。"""
 
@@ -77,6 +40,8 @@ class ProfileRuntime:
         self.store = profile_store
         self.strategy_store = strategy_store
         self.reviewer = reviewer
+        # 共享单线程续约器:所有活跃 attempt 的 lease 续租串行化,替代每 attempt 一线程。
+        self.lease_renewer = ReviewLeaseRenewer(task_store, thread_name="profile-lease-renewer")
 
     def review(self, user_id: str, strategy_id: str) -> None:
         run = self.tasks.claim(user_id, strategy_id)
@@ -87,7 +52,11 @@ class ProfileRuntime:
             user_id, strategy_id, run["review_id"], run["target_generation"],
         )
         try:
-            with LeaseHeartbeat(self.tasks, run, self.tasks.lease_seconds) as heartbeat:
+            heartbeat = ReviewLeaseHeartbeat(
+                self.tasks, run, self.lease_renewer,
+                timeout_env="PROFILE_REVIEW_TIMEOUT", lease_lost=LeaseLost, message="Profile heartbeat failed",
+            )
+            with heartbeat:
                 self._publish(run, self._generate(run, heartbeat), heartbeat)
         except Exception as error:
             # 连接可能在 COMMIT 后断开;先查持久结果,已发布则不重复 fail

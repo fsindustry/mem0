@@ -245,15 +245,24 @@ class ProfileTaskStore:
                         inputs.append(snap)
                 input_manifest = {"events": [r[0] for r in ev_rows], "inputs": inputs}
                 epoch = (lease_epoch or 0) + 1
-                # 接管:abort 该 (user,strategy) 已有 CLAIMED/MATERIALIZED/VECTOR_READY run
+                # 接管:abort 该 (user,strategy) 已有 CLAIMED/MATERIALIZED/VECTOR_READY run。
+                # 先 SELECT review_id 再按主键 IN 更新,避免范围 UPDATE 锁定过多行(PG 无 gap lock
+                # 但主键定点更新语义更清晰、锁面更小)。
                 cur.execute(
                     """
-                    UPDATE profile_review_runs SET status = 'ABORTED', retired_at = now()
+                    SELECT review_id FROM profile_review_runs
                     WHERE user_id = %s AND strategy_id = %s
                       AND status IN ('CLAIMED', 'MATERIALIZED', 'VECTOR_READY')
                     """,
                     (user, strategy),
                 )
+                stale_ids = [r[0] for r in cur.fetchall()]
+                if stale_ids:
+                    cur.execute(
+                        "UPDATE profile_review_runs SET status = 'ABORTED', retired_at = now() "
+                        "WHERE review_id = ANY(%s)",
+                        (stale_ids,),
+                    )
                 cur.execute(
                     """
                     INSERT INTO profile_review_runs
@@ -294,17 +303,28 @@ class ProfileTaskStore:
     def heartbeat(self, run: Dict[str, Any]) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
+                # 先 FOR UPDATE 取行锁,确保 UPDATE 的 now() 在锁等待完成后冻结,
+                # 防止 lease_until 偏短导致误判过期。
+                cur.execute(
+                    """
+                    SELECT 1 FROM profile_state
+                    WHERE strategy_id = %s AND user_id = %s AND lease_token = %s AND lease_epoch = %s
+                      AND lease_until > now() AND deleted = 0
+                    FOR UPDATE
+                    """,
+                    (run["strategy_id"], run["user_id"], run["lease_token"], run["lease_epoch"]),
+                )
+                if cur.fetchone() is None:
+                    conn.rollback()
+                    raise LeaseLost("Profile lease expired or replaced")
                 cur.execute(
                     """
                     UPDATE profile_state SET lease_until = now() + make_interval(secs => %s)
                     WHERE strategy_id = %s AND user_id = %s AND lease_token = %s AND lease_epoch = %s
-                      AND lease_until > now() AND deleted = 0
+                      AND deleted = 0
                     """,
                     (self.lease_seconds, run["strategy_id"], run["user_id"], run["lease_token"], run["lease_epoch"]),
                 )
-                if cur.rowcount != 1:
-                    conn.rollback()
-                    raise LeaseLost("Profile lease expired or replaced")
             conn.commit()
 
     def materialize(self, run: Dict[str, Any], manifest: Dict[str, Any]) -> None:

@@ -8,12 +8,11 @@
 """
 
 import logging
-import threading
-import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from ..review_heartbeat import ReviewLeaseHeartbeat, ReviewLeaseRenewer
 
 logger = logging.getLogger(__name__)
 
@@ -22,46 +21,14 @@ class LeaseLost(Exception):
     pass
 
 
-class LeaseHeartbeat:
-    def __init__(self, tasks, run, lease_seconds: int = 120, timeout: int = 900):
-        self.tasks = tasks
-        self.run = run
-        self.lease_seconds = lease_seconds
-        self.stop = threading.Event()
-        self.lost = threading.Event()
-        self.deadline = time.monotonic() + timeout
-        self.thread = threading.Thread(target=self._loop, name="summary-lease-heartbeat", daemon=True)
-
-    def _loop(self):
-        interval = max(5, self.lease_seconds // 4)
-        while not self.stop.wait(interval):
-            try:
-                self.check()
-                self.tasks.heartbeat(self.run)
-            except Exception:
-                self.lost.set()
-                return
-
-    def check(self):
-        if self.lost.is_set() or time.monotonic() >= self.deadline:
-            raise LeaseLost("Summary heartbeat failed")
-
-    def __enter__(self):
-        self.tasks.heartbeat(self.run)
-        self.thread.start()
-        return self
-
-    def __exit__(self, *_):
-        self.stop.set()
-        self.thread.join(timeout=1)
-
-
 class SummaryRuntime:
     def __init__(self, task_store, summary_store, strategy_store, reviewer) -> None:
         self.tasks = task_store
         self.store = summary_store
         self.strategy_store = strategy_store
         self.reviewer = reviewer
+        # 共享单线程续约器:所有活跃 attempt 的 lease 续租串行化,替代每 attempt 一线程。
+        self.lease_renewer = ReviewLeaseRenewer(task_store, thread_name="summary-lease-renewer")
 
     def review(self, user_id: str, run_id: str) -> None:
         strategies = self.strategy_store.list_active_summary_strategies()
@@ -73,7 +40,11 @@ class SummaryRuntime:
             user_id, run_id, run["review_id"], len(strategies),
         )
         try:
-            with LeaseHeartbeat(self.tasks, run, self.tasks.lease_seconds) as heartbeat:
+            heartbeat = ReviewLeaseHeartbeat(
+                self.tasks, run, self.lease_renewer,
+                timeout_env="SUMMARY_REVIEW_TIMEOUT", lease_lost=LeaseLost, message="Summary heartbeat failed",
+            )
+            with heartbeat:
                 self._publish(run, self._generate(run, strategies, heartbeat), heartbeat)
         except Exception as error:
             if self.tasks.is_published(run["review_id"]):
