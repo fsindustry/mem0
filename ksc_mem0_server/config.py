@@ -82,6 +82,12 @@ class Settings:
     # 扫描回看窗口(小时),仅扫近期 PENDING 防每轮重扫历史积压(<=0 不限)。
     extraction_compensation_lookback_hours: int = field(default_factory=lambda: _env_int("EXTRACTION_COMPENSATION_LOOKBACK_HOURS", 48))
 
+    # --- token_metrics(token 用量计量) ---
+    token_metrics_enabled: bool = field(default_factory=lambda: _env_bool("TOKEN_METRICS_ENABLED", True))
+    token_metrics_queue_size: int = field(default_factory=lambda: _env_int("TOKEN_METRICS_QUEUE_SIZE", 10000))
+    token_metrics_rollup_interval: float = field(default_factory=lambda: float(os.environ.get("TOKEN_METRICS_ROLLUP_INTERVAL", "15")))
+    token_metrics_rollup_lookback: int = field(default_factory=lambda: _env_int("TOKEN_METRICS_ROLLUP_LOOKBACK", 300))
+
     def pg_conninfo(self, dbname: str, *, sslmode: str | None = None) -> str:
         """构造 psycopg3 conninfo 字符串。"""
         conninfo = f"postgresql://{self.pg_user}:{self.pg_password}@{self.pg_host}:{self.pg_port}/{dbname}"

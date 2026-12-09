@@ -1,4 +1,5 @@
 import os
+import time
 import warnings
 from typing import Literal, Optional
 
@@ -6,6 +7,11 @@ from openai import OpenAI
 
 from mem0.configs.embeddings.base import BaseEmbedderConfig
 from mem0.embeddings.base import EmbeddingBase
+from mem0.llms.usage_hook import record_usage
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(int((time.perf_counter() - started) * 1000), 0)
 
 
 class OpenAIEmbedding(EmbeddingBase):
@@ -52,7 +58,14 @@ class OpenAIEmbedding(EmbeddingBase):
         }
         if self._pass_dimensions_to_api:
             kwargs["dimensions"] = self.config.embedding_dims
-        return self.client.embeddings.create(**kwargs).data[0].embedding
+        started = time.perf_counter()
+        try:
+            response = self.client.embeddings.create(**kwargs)
+        except Exception as exc:
+            record_usage("embedding", provider="openai", model=self.config.model, error=exc, latency_ms=_elapsed_ms(started))
+            raise
+        record_usage("embedding", provider="openai", model=self.config.model, response=response, latency_ms=_elapsed_ms(started))
+        return response.data[0].embedding
 
     def embed_batch(self, texts, memory_action="add"):
         """Embed multiple texts in a single OpenAI API call.
@@ -71,7 +84,13 @@ class OpenAIEmbedding(EmbeddingBase):
             }
             if self._pass_dimensions_to_api:
                 kwargs["dimensions"] = self.config.embedding_dims
-            response = self.client.embeddings.create(**kwargs)
+            started = time.perf_counter()
+            try:
+                response = self.client.embeddings.create(**kwargs)
+            except Exception as exc:
+                record_usage("embedding", provider="openai", model=self.config.model, error=exc, latency_ms=_elapsed_ms(started))
+                raise
+            record_usage("embedding", provider="openai", model=self.config.model, response=response, latency_ms=_elapsed_ms(started))
             all_embeddings.extend(item.embedding for item in sorted(response.data, key=lambda x: x.index))
         if len(all_embeddings) != len(texts):
             raise ValueError(

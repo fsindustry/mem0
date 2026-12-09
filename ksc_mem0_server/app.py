@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from .api.main import api_router
-from .config import get_settings
 from .db import init_app_db
 from .extraction import ExtractionRerunner, FailureCompensationScanner
 from .runtime import get_registry
@@ -53,6 +52,8 @@ def _rerun(runtime, failure: dict) -> dict:
 async def lifespan(app: FastAPI):
     init_app_db()
     logger.info("App DB initialized")
+    # token_metrics:进程级 hooks 安装(recorder 通过 contextvars product_id 路由到各 product writer)
+    _install_token_metrics_hooks()
     global _scanner, _consumer, _publisher_worker
     _scanner = FailureCompensationScanner(_stop_event, get_registry(), _rerun, interval=30.0)
     _scanner.start()
@@ -74,12 +75,45 @@ async def lifespan(app: FastAPI):
         if _publisher_worker is not None:
             _publisher_worker.join(timeout=5)
         get_registry().close_all()
+        _uninstall_token_metrics_hooks()
     except Exception:
         logger.warning("shutdown cleanup failed", exc_info=True)
 
 
+def _install_token_metrics_hooks() -> None:
+    """安装进程级 usage recorder,通过 contextvars product_id 路由到对应 product 的 writer。"""
+    import os
+
+    if os.environ.get("TOKEN_METRICS_ENABLED", "true").lower() not in ("1", "true", "yes", "on"):
+        return
+    from mem0.llms.usage_hook import set_usage_recorder
+    from .token_metrics.context import is_collect_enabled, current_product_id
+    from .token_metrics.hooks import build_event
+
+    def _routed_recorder(call_kind, payload):
+        if not is_collect_enabled():
+            return
+        event = build_event(call_kind, payload)
+        if event is None:
+            return
+        pid = current_product_id()
+        if pid is None:
+            return
+        runtime = get_registry().get(pid)
+        if runtime is not None and runtime.token_metrics_writer is not None:
+            runtime.token_metrics_writer.enqueue(event)
+
+    set_usage_recorder(_routed_recorder)
+    logger.info("token_metrics hooks installed")
+
+
+def _uninstall_token_metrics_hooks() -> None:
+    from mem0.llms.usage_hook import clear_usage_recorder
+
+    clear_usage_recorder()
+
+
 def create_app() -> FastAPI:
-    settings = get_settings()
     app = FastAPI(
         title="ksc-mem0 PG memory service",
         version="0.1.0",
@@ -87,6 +121,13 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(api_router)
+    # token_metrics 中间件:request_id + api_key_fp contextvars 注入
+    try:
+        from .token_metrics.middleware import TokenMetricsContextMiddleware
+
+        app.add_middleware(TokenMetricsContextMiddleware)
+    except Exception:
+        logger.debug("token_metrics middleware not installed", exc_info=True)
 
     @app.get("/health", tags=["Health"])
     def health():

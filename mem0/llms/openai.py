@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import time
 from typing import Dict, List, Optional, Union
 
 from openai import OpenAI
@@ -8,7 +9,12 @@ from openai import OpenAI
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.configs.llms.openai import OpenAIConfig
 from mem0.llms.base import LLMBase
+from mem0.llms.usage_hook import record_usage
 from mem0.memory.utils import extract_json
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(int((time.perf_counter() - started) * 1000), 0)
 
 
 class OpenAILLM(LLMBase):
@@ -138,7 +144,25 @@ class OpenAILLM(LLMBase):
         if tools:  # TODO: Remove tools if no issues found with new memory addition logic
             params["tools"] = tools
             params["tool_choice"] = tool_choice
-        response = self.client.chat.completions.create(**params)
+        started = time.perf_counter()
+        try:
+            response = self.client.chat.completions.create(**params)
+        except Exception as exc:
+            record_usage(
+                "chat",
+                provider="openai",
+                model=self.config.model,
+                error=exc,
+                latency_ms=_elapsed_ms(started),
+            )
+            raise
+        record_usage(
+            "chat",
+            provider="openai",
+            model=self.config.model,
+            response=response,
+            latency_ms=_elapsed_ms(started),
+        )
         parsed_response = self._parse_response(response, tools)
         if self.config.response_callback:
             try:

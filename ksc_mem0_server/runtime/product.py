@@ -108,6 +108,10 @@ class ProductRuntime:
         self._build_digests_runtime()
         self._build_shared_space_runtime()
         self.sensitive = self._build_sensitive()
+        self.token_metrics_store = None
+        self.token_metrics_writer = None
+        self.token_metrics_rollup = None
+        self._build_token_metrics()
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
 
     def _build_sensitive(self):
@@ -138,6 +142,35 @@ class ProductRuntime:
         runtime = SensitiveRuntime(SensitiveStore(self.pool, self.product_id), **sensitive_kwargs)
         runtime.initialize()
         return runtime
+
+    def _build_token_metrics(self) -> None:
+        """per-product token_metrics:store + writer + rollup(后台线程)。
+
+        hooks.install() 在 app.py lifespan 全局调一次(进程级 set_usage_recorder);
+        recorder 通过 contextvars product_id 路由到对应 product 的 writer。
+        TOKEN_METRICS_ENABLED=false 时不初始化(零开销)。
+        """
+        import os
+
+        from ..token_metrics.store import TokenMetricsStore
+        from ..token_metrics.writer import TokenMetricsWriter
+        from ..token_metrics.rollup import TokenMetricsRollupBuilder
+
+        if os.environ.get("TOKEN_METRICS_ENABLED", "true").lower() not in ("1", "true", "yes", "on"):
+            return
+        s = get_settings()
+        self.token_metrics_store = TokenMetricsStore(self.pool, self.product_id)
+        self.token_metrics_writer = TokenMetricsWriter(
+            self.token_metrics_store,
+            queue_size=s.token_metrics_queue_size,
+        )
+        self.token_metrics_rollup = TokenMetricsRollupBuilder(
+            self.token_metrics_store,
+            interval_seconds=s.token_metrics_rollup_interval,
+            lookback_seconds=s.token_metrics_rollup_lookback,
+        )
+        self.token_metrics_writer.start()
+        self.token_metrics_rollup.start()
 
     def _build_shared_space_runtime(self) -> None:
         ensure_shared_space_schema(self.pool)
@@ -318,6 +351,18 @@ class ProductRuntime:
         )
 
     def close(self) -> None:
+        try:
+            if self.token_metrics_writer is not None:
+                self.token_metrics_writer.stop()
+                self.token_metrics_writer.join(2)
+        except Exception:
+            logger.exception("token_metrics writer stop failed: %s", self.product_id)
+        try:
+            if self.token_metrics_rollup is not None:
+                self.token_metrics_rollup.stop()
+                self.token_metrics_rollup.join(2)
+        except Exception:
+            logger.exception("token_metrics rollup stop failed: %s", self.product_id)
         try:
             if self.digests_lease is not None:
                 self.digests_lease.stop_heartbeat()

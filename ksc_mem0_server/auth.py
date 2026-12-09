@@ -62,4 +62,8 @@ async def get_runtime(
 
     runtime = get_registry().get_or_create(x_product_id)
     request.state.product_runtime = runtime
+    # token_metrics:注入 product_id contextvar 供 usage recorder 路由到对应 product writer
+    from .token_metrics.context import _PRODUCT_ID
+
+    _PRODUCT_ID.set(x_product_id)
     return runtime
