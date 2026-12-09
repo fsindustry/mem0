@@ -27,6 +27,8 @@ from typing import Any, Dict, List, Optional
 
 from psycopg.types.json import Json
 
+from ..db_retry import deadlock_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,7 +51,7 @@ def digest(value: Any) -> str:
 
 
 class ProfileTaskStore:
-    def __init__(self, pool, product_id: str, lease_seconds: int = 120, retry_limit: int = 10) -> None:
+    def __init__(self, pool, product_id: str, lease_seconds: int = 300, retry_limit: int = 10) -> None:
         self.pool = pool
         self.product_id = product_id
         self.lease_seconds = lease_seconds
@@ -193,6 +195,7 @@ class ProfileTaskStore:
         ]
 
     # --- 领租约 ---
+    @deadlock_retry
     def claim(self, user: str, strategy: str) -> Optional[Dict[str, Any]]:
         """领取租约:FOR UPDATE 重检后,从最新 READY event 取 inputs,INSERT run,UPDATE state lease。"""
         review_id = str(uuid.uuid4())
@@ -287,6 +290,7 @@ class ProfileTaskStore:
             "inputs": inputs,
         }
 
+    @deadlock_retry
     def heartbeat(self, run: Dict[str, Any]) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
@@ -321,6 +325,7 @@ class ProfileTaskStore:
         if cur.rowcount != 1:
             raise LeaseLost("Candidate already frozen or retired")
 
+    @deadlock_retry
     def publish(self, run: Dict[str, Any], noop: bool = False) -> None:
         """落盘成功:state.version+1(非 noop), processed=target, active_snapshot_id=review_id, 租约释放;events ACKED。"""
         with self.pool.connection() as conn:

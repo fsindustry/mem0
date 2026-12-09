@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional
 
 from psycopg.types.json import Json
 
+from ..db_retry import deadlock_retry
+
 logger = logging.getLogger(__name__)
 
 
@@ -50,7 +52,7 @@ def digest(value: Any) -> str:
 
 
 class SummaryTaskStore:
-    def __init__(self, pool, product_id: str, lease_seconds: int = 120, retry_limit: int = 10) -> None:
+    def __init__(self, pool, product_id: str, lease_seconds: int = 300, retry_limit: int = 10) -> None:
         self.pool = pool
         self.product_id = product_id
         self.lease_seconds = lease_seconds
@@ -179,6 +181,7 @@ class SummaryTaskStore:
             for r in rows
         ]
 
+    @deadlock_retry
     def claim(self, user: str, run_id: str, strategies: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
         review_id = str(uuid.uuid4())
         lease_token = str(uuid.uuid4())
@@ -268,6 +271,7 @@ class SummaryTaskStore:
             "inputs": inputs,
         }
 
+    @deadlock_retry
     def heartbeat(self, run: Dict[str, Any]) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
@@ -302,6 +306,7 @@ class SummaryTaskStore:
         if cur.rowcount != 1:
             raise LeaseLost("Candidate already frozen or retired")
 
+    @deadlock_retry
     def publish(self, run: Dict[str, Any], noop: bool = False) -> None:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
