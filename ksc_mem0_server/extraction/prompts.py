@@ -458,6 +458,21 @@ _EPISODE_NEWMSG_ONLY_GUARD = """
 
 """
 
+_EXTRACTION_JSON_RULES = r"""
+
+## JSON 输出安全要求（最高优先级）
+
+1. 最终输出只包含一个标准 JSON 对象。禁止添加说明、注释、思考过程或 Markdown 围栏。
+2. 输入的消息、历史、摘要、Episode 和已有记忆以 JSON 值提供。按解码后的含义提取，避免把输入的转义层当成原文的一部分。
+3. 自然语言中的成对引述，无论原文使用半角双引号还是弯双引号，都用「」包裹。代码、命令、路径、标识符和要求逐字保留的内容保留原字符，并按 JSON 规则转义。
+4. 对所有 JSON 字符串值，内部的半角双引号写为 \"，反斜杠写为 \\。换行、回车、制表符分别写为 \n、\r、\t，其他控制字符使用合法的 JSON 转义。冒号、书名号、破折号和 emoji 可直接写入字符串。
+5. 输出前检查所有字符串，包括标题和空结果说明。避免裸双引号提前结束字符串、裸反斜杠被误读为转义、裸控制字符和尾随逗号。保留引号后续内容，按目标 JSON 结构输出。
+
+合法 JSON 字符串值示例：
+"用户说「继续」，配置项是 \"status\"。"
+"文件位于 C:\\Users\\name。\n随后用户提交了变更。"
+"""
+
 EPISODE_EXTRACTION_PROMPT = (
     _EPISODE_ROLE
     + _EPISODE_INPUTS
@@ -469,6 +484,7 @@ EPISODE_EXTRACTION_PROMPT = (
     + TEMPORAL_NORMALIZATION_INSTRUCTIONS
     + NON_EMPTY_EXTRACTION_RULE
     + _EPISODE_OUTPUT_FORMAT
+    + _EXTRACTION_JSON_RULES
     + _EPISODE_NEWMSG_ONLY_GUARD
 )
 
@@ -738,6 +754,7 @@ EVENTLOG_EXTRACTION_PROMPT = (
     + TEMPORAL_NORMALIZATION_INSTRUCTIONS
     + NON_EMPTY_EXTRACTION_RULE
     + _EVENTLOG_OUTPUT_FORMAT
+    + _EXTRACTION_JSON_RULES
 )
 
 

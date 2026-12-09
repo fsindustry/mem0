@@ -59,7 +59,10 @@ def ensure_json_instruction(system_prompt, user_prompt):
 
 
 def parse_messages(messages):
-    response = ""
+    # Build with list.append + final join instead of repeated `response += ...`.
+    # String concatenation rebuilds a growing string each iteration (quadratic
+    # churn on long conversations); append collects parts and joins once.
+    parts = []
     for msg in messages:
         role = msg.get("role")
         content = msg.get("content")
@@ -68,12 +71,16 @@ def parse_messages(messages):
         if content is None:
             continue
         if role == "system":
-            response += f"system: {content}\n"
+            parts.append("system: ")
         elif role == "user":
-            response += f"user: {content}\n"
+            parts.append("user: ")
         elif role == "assistant":
-            response += f"assistant: {content}\n"
-    return response
+            parts.append("assistant: ")
+        else:
+            continue
+        parts.append(content)
+        parts.append("\n")
+    return "".join(parts)
 
 
 def format_entities(entities):

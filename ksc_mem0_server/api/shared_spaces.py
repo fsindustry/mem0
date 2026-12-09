@@ -150,11 +150,18 @@ def list_members(space_id: str, runtime: ProductRuntime = Depends(get_runtime), 
 
 
 @router.get("/members/spaces", summary="List spaces a member belongs to")
-def list_member_spaces(runtime: ProductRuntime = Depends(get_runtime), member_id: str = Query(...), member_type: str = Query(...)):
+def list_member_spaces(
+    runtime: ProductRuntime = Depends(get_runtime),
+    member_id: str = Query(...),
+    member_type: str = Query(...),
+    offset: int = Query(0),
+    limit: int = Query(100),
+):
     mt = normalize_member_type(member_type)
     if not mt:
         raise HTTPException(status_code=400, detail="Invalid member_type")
-    return {"results": runtime.member_catalog_store.list_member_spaces(member_id, mt)}
+    total, rows = runtime.member_catalog_store.list_member_spaces(member_id, mt, offset=offset, limit=limit)
+    return {"total": total, "results": rows}
 
 
 # --- 规则 ---

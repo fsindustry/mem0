@@ -104,7 +104,9 @@ class SharedSpaceExtractHandler:
         ]
         rules = self._load_rules(space_id)
         messages = build_shared_extract_messages(batch_facts, rules)
-        raw = self.llm.generate_response(messages=messages, response_format={"type": "json_object"})
+        raw = self.llm.generate_response(
+            messages=messages, response_format={"type": "json_object"}, timeout=180
+        )
         return parse_extract_actions(raw) if raw else []
 
     def _load_rules(self, space_id: str) -> str:

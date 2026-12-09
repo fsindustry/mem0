@@ -176,6 +176,8 @@ def test_member_catalog(product_pool):
     space = store.create_space("s1")
     store.add_members(space["space_id"], [("u1", "user")])
     spaces = catalog.list_member_spaces("u1", "user")
-    assert len(spaces) == 1 and spaces[0]["name"] == "s1"
+    assert spaces[0] == 1
+    rows = spaces[1]
+    assert len(rows) == 1 and rows[0]["name"] == "s1"
     members = catalog.list_space_member_ids(space["space_id"])
     assert members == [{"member_id": "u1", "member_type": "user"}]

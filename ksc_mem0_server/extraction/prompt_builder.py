@@ -36,9 +36,7 @@ def _serialize_memories(memories):
 
 
 def _format_new_messages(new_messages):
-    if isinstance(new_messages, str):
-        return new_messages
-    return json.dumps(new_messages or [], ensure_ascii=False)
+    return json.dumps([] if new_messages is None else new_messages, ensure_ascii=False)
 
 
 def _resolve_dates(current_date=None, observation_date=None):
@@ -99,9 +97,10 @@ def generate_episode_extraction_prompt(
 
     sections = []
     sections.append(f"## New Messages\n{_format_new_messages(new_messages)}")
-    sections.append(f"## Last k Messages\n{_format_conversation_history(last_k_messages)}")
+    history = json.dumps(_format_conversation_history(last_k_messages), ensure_ascii=False)
+    sections.append(f"## Last k Messages\n{history}")
     if session_summary:
-        sections.append(f"## Session Summary\n{session_summary}")
+        sections.append(f"## Session Summary\n{json.dumps(session_summary, ensure_ascii=False)}")
     sections.append(f"## Observation Date\n{observation_date}")
     sections.append(f"## Current Date\n{current_date}")
 
@@ -133,7 +132,7 @@ def generate_eventlog_extraction_prompt(
     current_date, observation_date = _resolve_dates(current_date, observation_date)
 
     sections = []
-    sections.append(f"## Episode Content\n{episode_content or ''}")
+    sections.append(f"## Episode Content\n{json.dumps(episode_content or '', ensure_ascii=False)}")
     sections.append(f"## Episode ID\n{episode_id or ''}")
     sections.append(f"## Existing Memories\n{_serialize_memories(existing_memories)}")
     sections.append(f"## Observation Date\n{observation_date}")
