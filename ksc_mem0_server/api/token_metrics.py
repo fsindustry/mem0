@@ -443,8 +443,10 @@ async def token_metrics_rate_limits(
     start_dt, end_dt, _ = _resolve_range(body.range, body.start, body.end, tz)
 
     store = _get_store(runtime)
-    limits = await asyncio.to_thread(store.rate_limits, start_dt, end_dt, kinds)
-    active = await asyncio.to_thread(store.active_models, start_dt, end_dt, kinds)
+    limits, active = await asyncio.gather(
+        asyncio.to_thread(store.rate_limits, start_dt, end_dt, kinds),
+        asyncio.to_thread(store.active_models, start_dt, end_dt, kinds),
+    )
 
     def build(metric: str) -> List[Dict[str, Any]]:
         rows = []

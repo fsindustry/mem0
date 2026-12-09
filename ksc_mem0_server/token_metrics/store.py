@@ -463,10 +463,8 @@ class TokenMetricsStore:
         """
         direction = "ASC" if str(order).lower() == "asc" else "DESC"
         where, params = self._range_where(start, end, tags, kinds)
-        count_sql = f'SELECT COUNT(DISTINCT request_id) FROM "{self.detail_table}" WHERE {where}'
-        total = int((self._fetch(count_sql, params) or [[0]])[0][0] or 0)
-
         offset = max(page - 1, 0) * page_size
+        # 单条 SQL 单连接同时取 total + 分页数据(COUNT(DISTINCT) OVER() 消除 count/data 竞态 + 省 1 连接)
         sql = (
             "SELECT request_id, MIN(occurred_at), MAX(usage_tag),"
             # 缓存命中/未命中只对 Chat 有意义；Embedding/Rerank 不参与这两个口径。
@@ -485,12 +483,16 @@ class TokenMetricsStore:
             " SUM(CASE WHEN call_kind='rerank' AND token_source<>'missing' THEN 1 ELSE 0 END),"
             " SUM(CASE WHEN call_kind='rerank' AND token_source='missing' THEN 1 ELSE 0 END),"
             # 预留维度：一次业务操作内取值一致，MAX 仅作聚合兜底
-            " MAX(user_id), MAX(agent_id), MAX(run_id)"
+            " MAX(user_id), MAX(agent_id), MAX(run_id),"
+            # 窗口函数取全量 distinct request_id 总数(不受 LIMIT 影响)
+            " COUNT(DISTINCT request_id) OVER()"
             f' FROM "{self.detail_table}" WHERE {where}'
             f" GROUP BY request_id ORDER BY MIN(occurred_at) {direction} LIMIT %s OFFSET %s"
         )
         items = []
+        total = 0
         for row in self._fetch(sql, (*params, page_size, offset)):
+            total = int(row[-1])  # 末列 COUNT(DISTINCT request_id) OVER()
             items.append(
                 {
                     "request_id": str(row[0]),

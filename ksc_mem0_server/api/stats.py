@@ -41,15 +41,48 @@ def _pgvector_user_stats(pool, table: str) -> List[Dict[str, Any]]:
     ]
 
 
-def _build_stats_overview(runtime: ProductRuntime) -> dict:
-    """在线程池内完成同步查询、合并。返回 dict(FastAPI 序列化)。"""
+def _all_user_stats(pool) -> Dict[str, List[Dict[str, Any]]]:
+    """单连接 UNION ALL 一次查 fact/profile/summary 三张表,消除 3 次连接借还 + 快照不一致。"""
+    from psycopg import sql
+
+    def _branch(src, table):
+        return sql.SQL(
+            "SELECT {src} AS src, metadata->>'user_id' AS uid, count(*) AS cnt, "
+            "min(metadata->>'created_at') AS first_at, max(metadata->>'updated_at') AS last_at "
+            "FROM {table} WHERE metadata->>'user_id' IS NOT NULL AND metadata->>'user_id' != '' "
+            "GROUP BY metadata->>'user_id'"
+        ).format(src=sql.Literal(src), table=sql.Identifier(table))
+
     from ..config import get_settings
 
+    s = get_settings()
+    query = sql.SQL(" UNION ALL ").join([
+        _branch("fact", s.collection_facts),
+        _branch("profile", s.collection_profile),
+        _branch("summary", s.collection_summary),
+    ])
+    result = {"fact": [], "profile": [], "summary": []}
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            rows = cur.fetchall()
+    for r in rows:
+        src, uid, cnt, first_at, last_at = r
+        if uid:
+            result[src].append({
+                "user_id": uid, "memory_count": int(cnt),
+                "first_memory_at": first_at, "last_memory_at": last_at,
+            })
+    return result
+
+
+def _build_stats_overview(runtime: ProductRuntime) -> dict:
+    """在线程池内完成同步查询、合并。返回 dict(FastAPI 序列化)。"""
     try:
-        s = get_settings()
-        fact_stats = _pgvector_user_stats(runtime.pool, s.collection_facts)
-        profile_stats = _pgvector_user_stats(runtime.pool, s.collection_profile)
-        summary_stats = _pgvector_user_stats(runtime.pool, s.collection_summary)
+        all_stats = _all_user_stats(runtime.pool)
+        fact_stats = all_stats["fact"]
+        profile_stats = all_stats["profile"]
+        summary_stats = all_stats["summary"]
 
         merged: Dict[str, Dict[str, Any]] = {}
 
