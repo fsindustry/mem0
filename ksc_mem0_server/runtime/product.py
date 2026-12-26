@@ -123,6 +123,12 @@ class ProductRuntime:
         self.input_operations = InputOperations(
             self.pool, product_id, memory_provider=lambda: self.facts
         )
+        # trace:per-product TraceRuntime(默认禁用 TRACE_ENABLED=false,单 product 部署时启用)。
+        # 多 product 下全局 _runtime 单例限制:仅首个 product 启动 trace runtime,其余跳过避免覆盖。
+        from ..trace.runtime import start_trace_runtime, stop_trace_runtime
+
+        self._trace_runtime = start_trace_runtime(self.pool, product_id) if os.getenv("TRACE_ENABLED", "false").lower() in ("true", "1", "yes", "on") else None
+        self._stop_trace_runtime = stop_trace_runtime
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
 
     def _build_sensitive(self):
@@ -428,6 +434,11 @@ class ProductRuntime:
                 self.digests_lease.release()
         except Exception:
             logger.exception("Digest lease release failed: %s", self.product_id)
+        try:
+            if self._trace_runtime is not None:
+                self._stop_trace_runtime()
+        except Exception:
+            logger.exception("Trace runtime stop failed: %s", self.product_id)
         for rt_name, rt in (("profile", getattr(self, "profile_runtime", None)),
                             ("summary", getattr(self, "summary_runtime", None))):
             try:

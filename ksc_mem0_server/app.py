@@ -121,6 +121,13 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(api_router)
+    # trace 查询路由(默认禁用,TRACE_ENABLED=true 时 ProductRuntime 启动 trace runtime)
+    try:
+        from .trace.api import router as trace_router
+
+        app.include_router(trace_router)
+    except Exception:
+        logger.debug("trace router not installed", exc_info=True)
     # token_metrics 中间件:request_id + api_key_fp contextvars 注入
     try:
         from .token_metrics.middleware import TokenMetricsContextMiddleware
@@ -128,6 +135,13 @@ def create_app() -> FastAPI:
         app.add_middleware(TokenMetricsContextMiddleware)
     except Exception:
         logger.debug("token_metrics middleware not installed", exc_info=True)
+    # trace HTTP 中间件:记录业务请求 trace root(默认禁用,TRACE_ENABLED=true 时生效)
+    try:
+        from .trace.http import TraceHTTPMiddleware
+
+        app.add_middleware(TraceHTTPMiddleware)
+    except Exception:
+        logger.debug("trace middleware not installed", exc_info=True)
 
     @app.get("/health", tags=["Health"])
     def health():
