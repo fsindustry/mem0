@@ -51,15 +51,66 @@ def digest(value: Any) -> str:
 
 
 class ProfileTaskStore:
-    def __init__(self, pool, product_id: str, lease_seconds: int = 300, retry_limit: int = 10) -> None:
+    def __init__(self, pool, product_id: str, lease_seconds: int = 300, retry_limit: int = 10, *, strategy_store=None) -> None:
         self.pool = pool
         self.product_id = product_id
         self.lease_seconds = lease_seconds
         self.retry_limit = retry_limit
+        self.strategy_store = strategy_store
+        # 运行时注入(ProfileRuntime 构造后赋值):供 policies() 读 config.profile_default_strategy。
+        # 启动期构造尚无 Memory 实例,故默认 None;policies() 见 None 时 default 走内置空 prompt。
+        self.memory_provider = None
+        # 运行时注入:复用 ProfileStrategyStore.get_default_strategy_prompt 解析默认策略 prompt
+        # (与 review._resolve_strategy_name_prompt 默认分支同源)。
+        self.profile_strategy_store = None
 
     @staticmethod
     def _now() -> datetime:
         return datetime.now(timezone.utc)
+
+    # --- 策略缓存快照 ---
+    def policies(self):
+        """读一份不可变策略缓存快照(无刷新/无 policy SQL)。
+
+        default 项按 config.profile_default_strategy 取:空=内置(name="default", prompt="");
+        非空(mem0_strategies.id)=改用该 id 策略的 name+prompt(复用
+        ProfileStrategyStore.get_default_strategy_prompt,与 review 默认分支同源)。
+        查不到/类型非 profile/异常时回退内置。落盘 strategy_id 仍为 "default"。
+        """
+        if self.strategy_store is None:
+            raise RuntimeError("Profile strategy cache is not configured")
+        default_name, default_prompt = self._resolve_default_policy()
+        rows = self.strategy_store.get_enabled_strategies_by_type("profile")
+        return {"default": {"name": default_name, "prompt": default_prompt}, **{
+            r["strategy_id"]: {"name": r["name"], "prompt": r["prompt"]}
+            for r in sorted(rows, key=lambda item: item["strategy_id"])
+        }}
+
+    def _resolve_default_policy(self) -> tuple[str, str]:
+        """按 profile_default_strategy 配置解析默认策略 (name, prompt),供 policies() 使用。
+
+        委托 ProfileStrategyStore.get_default_strategy_prompt(含 get_strategy + type 校验 + 诊断日志),
+        本方法只做 config 读取与 None → 内置回退,不重复查询/校验逻辑。
+          - memory_provider 未注入 / config 读异常 / profile_default_strategy 空 → ("default", "");
+          - 非空但查不到 / 类型非 profile / 异常 → 回退 ("default", "")。
+        """
+        provider = self.memory_provider
+        if provider is None:
+            return "default", ""
+        try:
+            default_ref = getattr(provider().config, "profile_default_strategy", "") or ""
+        except Exception:
+            logger.exception("profile_default_strategy config read failed, fallback to default")
+            return "default", ""
+        if not default_ref:
+            return "default", ""
+        pss = self.profile_strategy_store
+        if pss is None:
+            return "default", ""
+        pair = pss.get_default_strategy_prompt(default_ref)
+        if pair is None:
+            return "default", ""
+        return pair[0], pair[1]
 
     # --- 事件注册 ---
     def register(

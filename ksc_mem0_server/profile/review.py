@@ -479,11 +479,12 @@ def call_with_parse_retry(
 class ProfileReviewer:
     """画像 LLM 调用与格式化辅助。协调逻辑由 ProfileRuntime 持有。"""
 
-    def __init__(self, llm, embedding_model, profile_store, strategy_store) -> None:
+    def __init__(self, llm, embedding_model, profile_store, strategy_store, config=None) -> None:
         self.llm = llm
         self.embedding_model = embedding_model
         self._profile_store = profile_store
         self._strategy_store = strategy_store
+        self.config = config  # MemoryConfig(profile_default_strategy 等配置)
 
     def _call_llm(self, prompt: str) -> str:
         """调 mem0 LLM 生成文本(单消息,无 tools)。"""
@@ -518,7 +519,18 @@ class ProfileReviewer:
         )
 
     def resolve_strategy_name_prompt(self, strategy_id: str, strategy_store) -> tuple:
-        """反查策略 name + prompt(供落盘追溯 + user_prompt 注入)。"""
+        """反查策略 name + prompt(供落盘追溯 + user_prompt 注入)。
+
+        默认策略 "default":profile_default_strategy 配置启用时改用被引用策略的 prompt。
+        """
+        if strategy_id == "default":
+            default_ref = getattr(self.config, "profile_default_strategy", "") if self.config is not None else ""
+            if default_ref:
+                profile_strategy_store = self._strategy_store
+                if profile_strategy_store is not None and hasattr(profile_strategy_store, "get_default_strategy_prompt"):
+                    pair = profile_strategy_store.get_default_strategy_prompt(default_ref)
+                    if pair:
+                        return pair[0], pair[1]
         s = strategy_store.get_active_strategy_by_id("profile", strategy_id)
         if s is None:
             return strategy_id, ""

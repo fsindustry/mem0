@@ -39,9 +39,9 @@ def utc_now():
     """读取当前 UTC 时间，用于建立查询时刻。
 
     Returns:
-        不带时区标记的 UTC datetime。
+        带时区标记的 UTC datetime，与 store.utcnow() 一致。
     """
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(timezone.utc)
 
 
 def iso(value):
@@ -748,7 +748,7 @@ def union_ms(rows, now):
 
 
 def window(start, end, now, pinned_start=None, pinned_end=None):
-    """确定并校验查询时间范围，以无时区标记的 UTC 时间用于存储读写。
+    """确定并校验查询时间范围，以带时区标记的 UTC 时间用于存储读写。
 
     Args:
         start: 请求的起始时间，可为空。
@@ -767,8 +767,8 @@ def window(start, end, now, pinned_start=None, pinned_end=None):
         start, end = (pinned_start, pinned_end) if pinned_start is not None else (now - timedelta(days=1), now)
     if start is None or end is None:
         raise QueryError(400, "INVALID_ARGUMENT", "time_start and time_end must be provided together")
-    start = start.astimezone(timezone.utc).replace(tzinfo=None) if start.tzinfo is not None else start
-    end = end.astimezone(timezone.utc).replace(tzinfo=None) if end.tzinfo is not None else end
+    start = start.astimezone(timezone.utc) if start.tzinfo is not None else start.replace(tzinfo=timezone.utc)
+    end = end.astimezone(timezone.utc) if end.tzinfo is not None else end.replace(tzinfo=timezone.utc)
     if start > end or end - start > MAX_QUERY_WINDOW:
         raise QueryError(400, "INVALID_ARGUMENT", "Invalid time window")
     return start, end

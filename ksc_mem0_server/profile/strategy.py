@@ -21,6 +21,28 @@ class ProfileStrategyStore:
         self.strategy_store = strategy_store
         self.task_store = task_store
 
+    def get_default_strategy_prompt(self, default_strategy_id: str) -> tuple[str, str] | None:
+        """按 profile_default_strategy 配置的 id 反查 (name, prompt),供默认策略 "default"
+        在配置启用时改用该策略 prompt 作为 EXTRACT user_prompt 补充指令。
+
+        走 StrategyStore.get_strategy(id)(不过滤 status),能查到 status=0 的被引用策略;
+        校验 strategy_type == 'profile',不符/不存在/异常返回 None(调用方回退内置提示词)。
+        """
+        if not default_strategy_id or self.strategy_store is None:
+            return None
+        try:
+            row = self.strategy_store.get_strategy(default_strategy_id)
+        except Exception:
+            logger.exception("get_default_strategy_prompt lookup failed (id=%s)", default_strategy_id)
+            return None
+        if not row or row.get("strategy_type") != "profile":
+            logger.warning(
+                "profile_default_strategy=%s not found or not profile type, fallback to built-in prompt.",
+                default_strategy_id,
+            )
+            return None
+        return (row.get("name") or default_strategy_id, (row.get("prompt") or "").strip())
+
     @staticmethod
     def _now() -> datetime:
         return datetime.now(timezone.utc)

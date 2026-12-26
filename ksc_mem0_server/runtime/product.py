@@ -98,7 +98,7 @@ class ProductRuntime:
         self.extraction_failure_store = ExtractionFailureStore(self.pool, product_id)
         ensure_profile_schema(self.pool)
         self.profile_store = ProfileStore(self.pool, dims=s.embedding_dims)
-        self.profile_task_store = ProfileTaskStore(self.pool, product_id)
+        self.profile_task_store = ProfileTaskStore(self.pool, product_id, strategy_store=self.strategy_store)
         self.profile_strategy_store = ProfileStrategyStore(
             self.pool, product_id, self.strategy_store, self.profile_task_store
         )
@@ -317,10 +317,15 @@ class ProductRuntime:
             embedding_model=self.facts.embedding_model,
             profile_store=self.profile_store,
             strategy_store=self.profile_strategy_store,
+            config=self.facts.config,
         )
         self.profile_runtime = ProfileRuntime(
             self.profile_task_store, self.profile_store, self.strategy_store, reviewer
         )
+        # 注入 policies() 默认策略解析依赖(读 config.profile_default_strategy + 复用
+        # ProfileStrategyStore.get_default_strategy_prompt,与 review 默认分支同源)。
+        self.profile_task_store.memory_provider = lambda: self.facts
+        self.profile_task_store.profile_strategy_store = self.profile_strategy_store
         self.profile_gate = ProfileEnqueueGate()
         self.profile_buffer = ProfilePendingBuffer()
         self.profile_publisher = ProfilePublisher(

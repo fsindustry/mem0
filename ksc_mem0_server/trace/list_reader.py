@@ -28,13 +28,13 @@ def _abnormal(alias):
     data = f"{alias}.detail_json"
     return (
         f"({alias}.status='FAILED' "
-        f"OR jsonb_array_length({data}->'abnormal.reasons') > 0 "
-        f"OR {data}->>'error.type'='timeout' "
+        f"OR jsonb_array_length({data}->'abnormal'->'reasons') > 0 "
+        f"OR {data}->'error'->>'type'='timeout' "
         f"OR {data}->>'failure_category' "
         "IN ('observability_timeout','observability_unavailable') "
         f"OR ({alias}.status IN ('WAITING','PROCESSING') AND "
         f"({alias}.expected_end_at <= %s "
-        f"OR {data}->>'execution.retrying' IN ('true','1'))))"
+        f"OR {data}->'execution'->>'retrying' IN ('true','1'))))"
     )
 
 

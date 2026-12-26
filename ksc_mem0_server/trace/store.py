@@ -241,7 +241,7 @@ class TraceReader:
             "SELECT trace_id, node_key, node_type, total_tokens, "
             f"jsonb_build_object('span_type', {span_type}, 'relations', {relations}, "
             "'call_id', detail_json->'call_id', "
-            "'attributes', jsonb_build_object('call_id', detail_json->'attributes.call_id')) AS detail_json "
+            "'attributes', jsonb_build_object('call_id', detail_json->'attributes'->'call_id')) AS detail_json "
             f"FROM {self.node_table} WHERE {where} AND node_type IN ('ROOT','SPAN') AND registered_at >= %s "
             f"AND ({condition})",
             [*args, self.read_cutoff],

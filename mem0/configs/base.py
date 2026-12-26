@@ -119,6 +119,10 @@ class MemoryConfig(BaseModel):
         description="Candidate overfetch multiplier (ceil(limit * overfetch_max)).",
         default_factory=lambda: float(os.getenv("RETRIEVAL_OVERFETCH_MAX", "3.0") or 3.0),
     )
+    profile_default_strategy: str = Field(
+        description="Optional strategy id for profile default strategy prompt override (empty=disabled).",
+        default_factory=lambda: os.getenv("PROFILE_DEFAULT_STRATEGY", "") or "",
+    )
     sensitive_input_max_bytes: int = Field(
         description="脱敏前输入及处理后上下文的最大 UTF-8 字节数,支持热加载,超过整体返回 413,不截断接收。",
         default_factory=lambda: _get_env_int("SENSITIVE_INPUT_MAX_BYTES", 4 * 1024 * 1024),
