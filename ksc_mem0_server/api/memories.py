@@ -100,6 +100,18 @@ def add_memories(req: AddRequest, runtime: ProductRuntime = Depends(get_runtime)
     if prepared.observer is not None:
         kind = "episode" if getattr(runtime.facts, "_atomic_fact_enabled", False) and req.infer else "raw"
         prepared.observer.result(result, kind)
+    # 持久化原始(脱敏后)请求供会话回溯(sessions API)
+    try:
+        runtime.input_operations.admit(
+            "add",
+            [],
+            {"messages": prepared.fields["messages"], "metadata": prepared.fields.get("metadata")},
+            user_id=req.user_id,
+            run_id=req.run_id,
+            agent_id=req.agent_id,
+        )
+    except Exception:
+        pass  # 会话回溯是 best-effort,不影响 add 主流程
     return result
 
 

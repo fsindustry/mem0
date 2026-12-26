@@ -117,6 +117,12 @@ class ProductRuntime:
         self.monitor_storage_collector = None
         self.access_metrics_buffer = None
         self._build_monitor()
+        # input_operations:持久化原始 add 请求供会话回溯(feat 同步 add,无 durable dispatch)
+        from ..input_operations import InputOperations
+
+        self.input_operations = InputOperations(
+            self.pool, product_id, memory_provider=lambda: self.facts
+        )
         logger.info("ProductRuntime ready: %s -> db %s", product_id, self.db_name)
 
     def _build_sensitive(self):
