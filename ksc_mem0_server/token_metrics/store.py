@@ -22,6 +22,7 @@ from psycopg.types.json import Json
 
 from .enums import TAG_ORDER, CallKind
 from .records import TokenUsageEvent
+from ..table_naming import normalize_table_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -149,11 +150,6 @@ _DETAIL_INSERT_SQL = (
     'INSERT INTO "{table}" (' + ",".join(f'"{c}"' for c in _DETAIL_COLUMNS) + ")"
     " VALUES (" + ",".join(["%s"] * len(_DETAIL_COLUMNS)) + ")"
 )
-
-
-def normalize_table_suffix(product_id: str) -> str:
-    """与 api/main.py 的 `_product_id_normalized` 保持一致。"""
-    return (product_id or "default").replace("-", "_")
 
 
 def to_naive_utc(value: datetime) -> datetime:

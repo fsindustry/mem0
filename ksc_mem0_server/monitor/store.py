@@ -18,6 +18,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from ..table_naming import normalize_table_suffix
+
 logger = logging.getLogger(__name__)
 
 MONITOR_METRICS_PREFIX = "monitor_metrics"
@@ -60,11 +62,6 @@ _AGG_LAST = "last"
 # tag 维度的固定 key 集合（只放非空值）。token 用 model_type/model_name，access 用 operation。
 _TAG_KEYS = ("model_type", "model_name", "operation")
 _EMPTY_TAG_STR = "{}"
-
-
-def normalize_table_suffix(product_id: str) -> str:
-    """与 token_metrics/store.py 的 normalize_table_suffix 保持一致。"""
-    return (product_id or "default").replace("-", "_")
 
 
 def _tag_to_str(d: dict) -> str:

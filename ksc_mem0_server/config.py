@@ -7,6 +7,8 @@ ksc-mem0/mem0_server/config_loader.py 的"yaml 补默认、env 优先"模式)。
 import os
 from dataclasses import dataclass, field
 
+from .table_naming import normalize_table_suffix
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
@@ -101,8 +103,7 @@ class Settings:
 
     def product_db_name(self, product_id: str) -> str:
         """product_id -> 库名:前缀 + product_id 中 '-' 转为 '_'。"""
-        normalized = product_id.replace("-", "_")
-        return f"{self.product_db_prefix}{normalized}"
+        return f"{self.product_db_prefix}{normalize_table_suffix(product_id)}"
 
 
 _settings: Settings | None = None
