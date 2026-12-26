@@ -222,7 +222,11 @@ class MonitorMetricsStore:
         step = _BUCKET_STEP[granularity]
         # 补 0 枚举范围：有窗口则 [floor(window_start), window_end)，填满整个窗口；
         # 无窗口则回退到序列首末桶之间（旧语义，兼容 _rollup 直接调用）。
-        # 统一用右开区间 [cur, last)：无窗口时 last = 末桶 + step（等价 <= 末桶）。
+        # 补 0 枚举范围：有窗口则 [floor(window_start), window_end)，填满整个窗口；
+        # 无窗口则回退到序列首末桶之间（旧语义，兼容 _rollup 直接调用）。
+        # cur 是桶起点；输出 cur + step（终点）。循环条件 cur + step <= last 保证输出点
+        # 落在 (首桶起点, last]：有窗口时 last = window_end（末点对齐到 end）；无窗口时
+        # last = 末桶 + step（末点 = 末桶终点）。
         win_start = _floor_to_bucket(window_start, granularity) if window_start is not None else None
         result: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
         for key, buckets in grouped.items():
@@ -235,7 +239,10 @@ class MonitorMetricsStore:
                 last = sorted_buckets[-1] + step  # 右闭->右开：<= 末桶 等价 < 末桶+step
             idx = 0
             series: List[Tuple[str, str]] = []
-            while cur < last:
+            # 终点语义：返回的 ts = 桶起点 + step（区间终点）。表存 sampled_at 仍是桶起点
+            # （见 _DDL），此处仅输出时偏移一个 step。循环条件用 cur + step <= last，
+            # 保证最后一个输出点 <= last（有窗口即 <= end，末桶终点对齐到 end）。
+            while cur + step <= last:
                 if idx < len(sorted_buckets) and sorted_buckets[idx] == cur:
                     values = buckets[cur]
                     if agg == _AGG_SUM:
@@ -244,10 +251,10 @@ class MonitorMetricsStore:
                         v = max(values)
                     else:  # last：rows 已按 sampled_at 排序，末点 = 最后一个
                         v = values[-1]
-                    series.append((_fmt_local(cur), str(v)))
+                    series.append((_fmt_local(cur + step), str(v)))
                     idx += 1
                 else:
-                    series.append((_fmt_local(cur), "0"))
+                    series.append((_fmt_local(cur + step), "0"))
                 cur += step
             result[key] = series
         return result

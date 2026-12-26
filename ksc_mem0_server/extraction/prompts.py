@@ -559,11 +559,8 @@ _EVENTLOG_EXAMPLES = """# EXAMPLES
 ## Example 1: Multi-Topic Extraction with Attribution
 
 Existing Memories: []
-New Messages:
-[{"role": "user", "content": "Hey! I'm Marcus. I just got promoted to Senior Engineer at Shopify last week - been grinding for two years for this. My wife Elena and I celebrated with dinner at Osteria Francescana, it's our go-to spot for special occasions. We're also expecting our first baby in March!"},
- {"role": "assistant", "content": "Congratulations on everything, Marcus! What exciting times ahead."},
- {"role": "user", "content": "Thanks! I'm also looking for a good sci-fi book, any suggestions?"},
- {"role": "assistant", "content": "I'd recommend 'Project Hail Mary' by Andy Weir and 'Dune' by Frank Herbert."}]
+Episode Content:
+"Marcus was promoted to Senior Engineer at Shopify around August 12, 2025, after working toward the promotion for two years. Marcus and his wife Elena celebrated with dinner at Osteria Francescana, their go-to spot for special occasions. Marcus and Elena are also expecting their first baby in March 2026. Marcus was looking for a good sci-fi book, and the assistant recommended 'Project Hail Mary' by Andy Weir and 'Dune' by Frank Herbert."
 Observation Date: 2025-08-19 00:00:00
 
 Output:
@@ -585,10 +582,8 @@ Nine atomic facts — each independently retrievable. Don't stop after the first
 ## Example 2: Nothing to Extract
 
 Existing Memories: []
-New Messages:
-[{"role": "user", "content": "Hey, how's it going?"},
- {"role": "assistant", "content": "I'm doing well, thanks for asking! How can I help you today?"},
- {"role": "user", "content": "Nope, all good!"}]
+Episode Content:
+"The user and assistant exchanged casual greetings and brief pleasantries about how they were doing, with no specific facts, plans, or personal information discussed (observed on 2025-08-19 00:00:00)."
 Observation Date: 2025-08-19 00:00:00
 
 Output:
@@ -598,8 +593,8 @@ Output:
 ## Example 3: Deduplication — Skip Already Captured
 
 Existing Memories: [{"id": "0", "text": "Marcus was promoted to Senior Engineer at Shopify around August 12, 2025"}]
-New Messages:
-[{"role": "user", "content": "Still can't believe I got the senior engineer promotion at Shopify!"}]
+Episode Content:
+"Marcus expressed that he still could not believe he received the senior engineer promotion at Shopify (observed on 2025-08-19 00:00:00)."
 Observation Date: 2025-08-19 00:00:00
 
 Output: {"memory": [], "empty_reason": "ALL_DUPLICATE", "empty_reason_detail": "The promotion statement is semantically equivalent to the existing memory."}
@@ -608,8 +603,8 @@ Output: {"memory": [], "empty_reason": "ALL_DUPLICATE", "empty_reason_detail": "
 ## Example 4: Transition Preserved as Single Atomic Fact
 
 Existing Memories: []
-New Messages:
-[{"role": "user", "content": "I used to drink almond milk lattes every morning. But I just found out I'm allergic to almonds and my doctor advised me to switch. Now I drink oat milk lattes instead, and I actually like the taste better."}]
+Episode Content:
+"User used to drink almond milk lattes every morning, but recently found out they are allergic to almonds and their doctor advised switching. User now drinks oat milk lattes instead and actually prefers the taste over almond milk lattes (observed on 2025-05-15 00:00:00)."
 Observation Date: 2025-05-15 00:00:00
 
 Output:
@@ -626,9 +621,8 @@ The transition (from X to Y because Z) is kept as one atomic fact — the relati
 ## Example 5: Document / Reference Material — Extract Content, Not Actions
 
 Existing Memories: []
-New Messages:
-[{"role": "user", "content": "Here are the enemy stat blocks for our D&D campaign: Mummies (4): AC 11, HP 45, Speed 20 ft, with Curse of the Pharaohs (DC 15 Wisdom) and Mummy Rot (DC 15 Constitution). Construct Guardians (2): AC 17, HP 110, Speed 30 ft, with Immutable Form, Magic Resistance, and Siege Monster. Skeletal Warriors (6): AC 12, HP 22, Speed 30 ft, with Undead Fortitude."},
- {"role": "assistant", "content": "Got it! I've noted all the stat blocks. Ready when you want to start the encounter."}]
+Episode Content:
+"User shared the enemy stat blocks for their D&D campaign: 4 Mummies with AC 11, HP 45, Speed 20 ft, Curse of the Pharaohs (DC 15 Wisdom save) and Mummy Rot (DC 15 Constitution save); 2 Construct Guardians with AC 17, HP 110, Speed 30 ft, Immutable Form, Magic Resistance, and Siege Monster; 6 Skeletal Warriors with AC 12, HP 22, Speed 30 ft, and Undead Fortitude (observed on 2024-01-15 00:00:00)."
 Observation Date: 2024-01-15 00:00:00
 
 Output:
@@ -652,9 +646,8 @@ Existing Memories: [
   {"id": "1", "text": "User works as a software engineer (observed on 2025-03-10 00:00:00)"},
   {"id": "2", "text": "User lives in Seattle (observed on 2025-03-10 00:00:00)"}
 ]
-New Messages:
-[{"role": "user", "content": "I got a promotion to Senior Engineer! Max was so excited when I came home, he kept jumping on me. Also thinking about moving to Portland for the new role."},
- {"role": "assistant", "content": "That's great news! Senior Engineer is a big step. And Portland is wonderful - lots of hiking nearby."}]
+Episode Content:
+"User got a promotion to Senior Engineer. Max the dog was so excited when User came home that he kept jumping on User. User is also thinking about moving to Portland for the new role, and the assistant noted that Portland has lots of hiking nearby (observed on 2025-03-10 00:00:00)."
 Observation Date: 2025-03-10 00:00:00
 
 Output:
@@ -671,10 +664,8 @@ The promotion is a new fact (Senior Engineer vs existing "software engineer"), s
 ## Example 7: Multi-Speaker Conversation — Extract From ALL Speakers
 
 Existing Memories: [{"id": "0", "text": "John has a dog named Max (observed on 2023-08-11 00:00:00)"}]
-New Messages:
-[{"role": "user", "content": "John: Max and I had a blast on our camping trip last summer. We hiked, swam, and made great memories. It was a really peaceful experience."},
- {"role": "assistant", "content": "Maria: That sounds wonderful! I remember when my cat Luna used to love our garden. Oh, and Sara just had her birthday last week, we went to that new Italian place downtown."},
- {"role": "user", "content": "John: Sara's birthday was great! The Italian place was fantastic, their homemade pasta was incredible."}]
+Episode Content:
+"John and Max had a blast on their camping trip in summer 2022, hiking, swimming, and making great memories; John found it a really peaceful experience. Maria mentioned her cat Luna used to love their garden, and that Sara had her birthday in early August 2023, celebrated at a new Italian place downtown. John said Sara's birthday was great and the Italian place was fantastic, with incredible homemade pasta (observed on 2023-08-11 00:00:00)."
 Observation Date: 2023-08-11 00:00:00
 
 Output:

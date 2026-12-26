@@ -105,8 +105,11 @@ def add_memories(req: AddRequest, runtime: ProductRuntime = Depends(get_runtime)
 
 @router.post("/search", summary="Search memories")
 def search_memories(req: SearchRequest, runtime: ProductRuntime = Depends(get_runtime)):
+    from .request import prepare_search_query
+
+    query = prepare_search_query(req.query)
     filters = _scope_filters(req.user_id, req.agent_id, req.run_id, req.filters)
-    return runtime.facts.search(req.query, top_k=req.top_k, filters=filters)
+    return runtime.facts.search(query, top_k=req.top_k, filters=filters)
 
 
 @router.get("/memories", summary="List memories")
