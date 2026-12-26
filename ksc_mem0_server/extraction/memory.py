@@ -27,7 +27,7 @@ from .prompt_builder import generate_episode_extraction_prompt, generate_eventlo
 
 from mem0.configs.base import MemoryItem
 from mem0.configs.prompts import AGENT_CONTEXT_SUFFIX
-from mem0.memory.main import _normalize_iso_timestamp_to_utc
+from mem0.memory.main import Memory, _normalize_iso_timestamp_to_utc
 from mem0.memory.utils import extract_json, remove_code_blocks
 from mem0.utils.lemmatization import lemmatize_for_bm25
 
@@ -824,6 +824,74 @@ class _KscMemoryMixin:
         if strategy_type in (None, "fact") and self._atomic_fact_enabled:
             self._delete_all_from_store(self.atomic_store, filters, "atomic")
         return {"message": "Memories deleted successfully!"}
+
+    def _search_vector_store(self, query, filters, limit, threshold=0.1, explain=False, show_expired=False):
+        """检索 override:上游语义+BM25 RRF 融合 + ranking 三因子重排(时间衰减+相关性)。
+
+        ranking 默认禁用(retrieval_time_weight/relevance_weight=0),退化为上游纯语义行为。
+        启用时:blend_scores 按语义/时间/相关性三因子加权重排,候选放大 overfetch_max 倍。
+        """
+        from ..ranking import (
+            blend_scores, resolve_ranking, is_expired,
+            current_include_expired, drop_relevance_weight, current_ranking_override, RelevanceWeight,
+        )
+
+        ranking = resolve_ranking(self.config, current_ranking_override())
+        # ranking 未启用(time_weight=0 且 relevance_weight=0)→ 走上游,零开销
+        if not ranking.active:
+            return Memory._search_vector_store(self, query, filters, limit, threshold, explain, show_expired)
+
+        # ranking 启用:overfetch 候选 + 上游 RRF 融合 + blend_scores 重排
+        search_limit = ranking.fetch_limit(limit)
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc) if ranking.expire_days > 0 else None
+
+        # 上游 _search_vector_store 内部用 limit*4 overfetch;我们传 search_limit 让它多取
+        upstream_results = Memory._search_vector_store(self, query, filters, search_limit, threshold, explain, show_expired)
+        if not upstream_results:
+            return []
+
+        # 上游返回 list[OutputData] 或 list[dict];归一化为 blend_scores 的 candidate dict
+        candidates = []
+        for mem in upstream_results:
+            payload = mem.payload if hasattr(mem, "payload") else (mem if isinstance(mem, dict) else {})
+            mem_id = str(mem.id) if hasattr(mem, "id") else str(payload.get("id", ""))
+            score = mem.score if hasattr(mem, "score") else payload.get("score", 0.0)
+            candidates.append({"id": mem_id, "score": float(score) if score is not None else 0.0, "payload": payload or {}})
+
+        # 过期过滤
+        if now is not None and ranking.expire_days > 0 and not current_include_expired():
+            candidates = [c for c in candidates if not is_expired(c.get("payload"), now, ranking)]
+
+        # 相关性字段加载(按 strategy_id 分组)
+        strategy_fields = {}
+        if ranking.relevance_weight > 0:
+            product_weight = float(getattr(self.config, "retrieval_relevance_weight", 0.0) or 0.0)
+            strategy_store = getattr(self, "strategy_store", None)
+            if product_weight <= 0 or strategy_store is None:
+                ranking = drop_relevance_weight(ranking)
+            else:
+                try:
+                    for strategy in strategy_store.get_enabled_fact_strategies():
+                        fields = tuple(
+                            RelevanceWeight(
+                                field_id=f.field_id, key=f.key, factor=f.weight
+                            )
+                            for f in (strategy.get("fields") or ())
+                        )
+                        if fields:
+                            strategy_fields[strategy["strategy_id"]] = fields
+                except Exception:
+                    logger.warning("[relevance] load strategy fields failed, fallback", exc_info=True)
+                    ranking = drop_relevance_weight(ranking)
+            if not strategy_fields:
+                ranking = drop_relevance_weight(ranking)
+
+        ranked = blend_scores(candidates, ranking, strategy_fields=strategy_fields, now=now)
+        ranked = ranked[:limit]
+
+        # 转回上游格式(OutputData-like dict)
+        return [{"id": c["id"], "payload": c["payload"], "score": c.get("blended_score", c.get("score", 0.0))} for c in ranked]
 
     def _do_reset(self):
         """reset 两表(episode + atomic)+ history + 重建 extraction_pool。

@@ -95,6 +95,30 @@ class MemoryConfig(BaseModel):
         description="Max worker threads for the eventlog fanout pool (>= number of enabled fact strategies + 1).",
         default_factory=lambda: _get_env_int("EXTRACTION_MAX_WORKERS", 4),
     )
+    rrf_keyword_weight: float = Field(
+        description="BM25 keyword weight in RRF fusion (semantic fixed 1.0). <=0 disables BM25 (semantic-only).",
+        default_factory=lambda: float(os.getenv("RRF_KEYWORD_WEIGHT", "0") or 0),
+    )
+    retrieval_semantic_weight: float = Field(
+        description="Three-factor rerank semantic weight (>=0.5).",
+        default_factory=lambda: float(os.getenv("RETRIEVAL_SEMANTIC_WEIGHT", "1.0") or 1.0),
+    )
+    retrieval_time_weight: float = Field(
+        description="Three-factor rerank time decay weight.",
+        default_factory=lambda: float(os.getenv("RETRIEVAL_TIME_WEIGHT", "0.0") or 0.0),
+    )
+    retrieval_relevance_weight: float = Field(
+        description="Three-factor rerank relevance weight (per-product gate; <=0 disables).",
+        default_factory=lambda: float(os.getenv("RETRIEVAL_RELEVANCE_WEIGHT", "0.0") or 0.0),
+    )
+    retrieval_time_halflife_days: float = Field(
+        description="Time decay half-life in days.",
+        default_factory=lambda: float(os.getenv("RETRIEVAL_TIME_HALFLIFE_DAYS", "7") or 7),
+    )
+    retrieval_overfetch_max: float = Field(
+        description="Candidate overfetch multiplier (ceil(limit * overfetch_max)).",
+        default_factory=lambda: float(os.getenv("RETRIEVAL_OVERFETCH_MAX", "3.0") or 3.0),
+    )
     sensitive_input_max_bytes: int = Field(
         description="脱敏前输入及处理后上下文的最大 UTF-8 字节数,支持热加载,超过整体返回 413,不截断接收。",
         default_factory=lambda: _get_env_int("SENSITIVE_INPUT_MAX_BYTES", 4 * 1024 * 1024),
