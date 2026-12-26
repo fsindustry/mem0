@@ -16,6 +16,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from psycopg.types.json import Json
+
+from ..relevance import normalize_strategy_fields, parse_strategy_fields
+
 logger = logging.getLogger(__name__)
 
 _STRATEGY_TABLE = "mem0_strategies"
@@ -35,6 +39,7 @@ CREATE TABLE IF NOT EXISTS mem0_strategies (
     name          VARCHAR(128) NOT NULL,
     strategy_type VARCHAR(64) NOT NULL,
     prompt        TEXT,
+    fields        JSONB NOT NULL DEFAULT '[]',
     status        SMALLINT NOT NULL DEFAULT 1,
     created_at    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     updated_at    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
@@ -42,6 +47,9 @@ CREATE TABLE IF NOT EXISTS mem0_strategies (
 """
 
 _STRATEGIES_INDEX = "CREATE INDEX IF NOT EXISTS idx_strategies_type ON mem0_strategies (strategy_type)"
+
+# 历史库升级:补 fields 列(老库无此列)
+_STRATEGIES_ALTER_FIELDS = "ALTER TABLE mem0_strategies ADD COLUMN IF NOT EXISTS fields JSONB NOT NULL DEFAULT '[]'"
 
 
 @dataclass
@@ -71,6 +79,7 @@ class StrategyStore:
             with conn.cursor() as cur:
                 cur.execute(_STRATEGIES_DDL)
                 cur.execute(_STRATEGIES_INDEX)
+                cur.execute(_STRATEGIES_ALTER_FIELDS)
             conn.commit()
 
     # --- 版本(revisions 表) ---
@@ -115,14 +124,19 @@ class StrategyStore:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT id, name, strategy_type, prompt FROM {_STRATEGY_TABLE} WHERE status = %s",
+                    f"SELECT id, name, strategy_type, prompt, fields FROM {_STRATEGY_TABLE} WHERE status = %s",
                     (STATUS_ACTIVE,),
                 )
                 rows = cur.fetchall()
         by_type: Dict[str, List[Dict[str, Any]]] = {}
         global_prompts: List[str] = []
-        for sid, name, stype, prompt in rows:
-            item = {"strategy_id": sid, "name": name, "prompt": prompt or ""}
+        for sid, name, stype, prompt, raw_fields in rows:
+            item = {
+                "strategy_id": sid,
+                "name": name,
+                "prompt": prompt or "",
+                "fields": parse_strategy_fields(raw_fields),
+            }
             if stype == _GLOBAL_TYPE:
                 if prompt:
                     global_prompts.append(prompt)
@@ -176,34 +190,39 @@ class StrategyStore:
                 return item
         return None
 
+    def get_enabled_fact_strategies(self) -> List[Dict[str, Any]]:
+        """启用 fact 策略列表(含 fields),供两步抽取 fanout worker。"""
+        return self.get_enabled_strategies_by_type("fact")
+
     # --- CRUD(每次写 bump_revision 触发跨 worker 重载) ---
-    def create_strategy(self, name: str, strategy_type: str, prompt: str) -> Dict[str, Any]:
+    def create_strategy(self, name: str, strategy_type: str, prompt: str, fields: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         sid = str(uuid.uuid4())
+        normalized_fields = normalize_strategy_fields(fields) if fields else []
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""
-                    INSERT INTO {_STRATEGY_TABLE} (id, product_id, name, strategy_type, prompt, status)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO {_STRATEGY_TABLE} (id, product_id, name, strategy_type, prompt, fields, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (sid, self.product_id, name, strategy_type, prompt, STATUS_ACTIVE),
+                    (sid, self.product_id, name, strategy_type, prompt, Json(normalized_fields), STATUS_ACTIVE),
                 )
                 self._bump_revision_in_tx(cur)
             conn.commit()
         self.force_reload()
-        return {"id": sid, "name": name, "strategy_type": strategy_type, "prompt": prompt, "status": STATUS_ACTIVE}
+        return {"id": sid, "name": name, "strategy_type": strategy_type, "prompt": prompt, "fields": normalized_fields, "status": STATUS_ACTIVE}
 
     def get_strategy(self, strategy_id: str) -> Optional[Dict[str, Any]]:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT id, name, strategy_type, prompt, status FROM {_STRATEGY_TABLE} WHERE id = %s",
+                    f"SELECT id, name, strategy_type, prompt, fields, status FROM {_STRATEGY_TABLE} WHERE id = %s",
                     (strategy_id,),
                 )
                 row = cur.fetchone()
         if not row:
             return None
-        return {"id": row[0], "name": row[1], "strategy_type": row[2], "prompt": row[3], "status": row[4]}
+        return {"id": row[0], "name": row[1], "strategy_type": row[2], "prompt": row[3], "fields": parse_strategy_fields(row[4]), "status": row[5]}
 
     def list_strategies(
         self, strategy_type: Optional[str] = None, include_deleted: bool = False
@@ -220,15 +239,15 @@ class StrategyStore:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT id, name, strategy_type, prompt, status FROM {_STRATEGY_TABLE}{where} ORDER BY created_at",
+                    f"SELECT id, name, strategy_type, prompt, fields, status FROM {_STRATEGY_TABLE}{where} ORDER BY created_at",
                     params,
                 )
                 rows = cur.fetchall()
         return [
-            {"id": r[0], "name": r[1], "strategy_type": r[2], "prompt": r[3], "status": r[4]} for r in rows
+            {"id": r[0], "name": r[1], "strategy_type": r[2], "prompt": r[3], "fields": parse_strategy_fields(r[4]), "status": r[5]} for r in rows
         ]
 
-    def update_strategy(self, strategy_id: str, name: Optional[str] = None, prompt: Optional[str] = None) -> None:
+    def update_strategy(self, strategy_id: str, name: Optional[str] = None, prompt: Optional[str] = None, fields: Optional[List[Dict[str, Any]]] = None) -> None:
         sets: list[str] = []
         params: list = []
         if name is not None:
@@ -237,6 +256,9 @@ class StrategyStore:
         if prompt is not None:
             sets.append("prompt = %s")
             params.append(prompt)
+        if fields is not None:
+            sets.append("fields = %s")
+            params.append(Json(normalize_strategy_fields(fields)))
         if not sets:
             return
         sets.append("updated_at = now()")

@@ -392,6 +392,8 @@ class _KscMemoryMixin:
         payload["hash"] = hashlib.md5(text.encode()).hexdigest()
         payload["md5"] = payload["hash"]
         payload["memory_type"] = memory_type
+        # relevance 只能由 _build_fact_records 根据 LLM 输出写入,禁止调用方伪造。
+        payload.pop("relevance", None)
         # Server-owned association, never caller-provided metadata or a field
         # inherited by derived Facts. Updates bind their current input.
         payload.pop("sensitive_record_id", None)
@@ -473,10 +475,11 @@ class _KscMemoryMixin:
 
         return episode_id, episode_text
 
-    def _build_fact_records(self, extracted_memories, metadata, existing_results, embed_map, episode_id, strategy_id="default", strategy_name="", extra_hashes=None):
+    def _build_fact_records(self, extracted_memories, metadata, existing_results, embed_map, episode_id, strategy_id="default", strategy_name="", extra_hashes=None, relevance_fields=()):
         """构建去重后的 fact records。返回 list[(memory_id, text, embedding, payload)]。
 
         PGVector 适配:episode_id 入 payload(级联删除 + 检索依赖),insert 不传 kwarg。
+        relevance_fields: 当前策略启用相关性字段快照;为空表示不写 relevance。
         """
         existing_hashes = set()
         for mem in existing_results:
@@ -485,6 +488,9 @@ class _KscMemoryMixin:
                 existing_hashes.add(h)
         if extra_hashes:
             existing_hashes |= extra_hashes
+
+        enabled_keys = frozenset(field.key for field in relevance_fields)
+        field_ids = {field.key: field.field_id for field in relevance_fields}
 
         records = []
         seen_hashes = set()
@@ -504,6 +510,16 @@ class _KscMemoryMixin:
             mem_metadata["strategy_type"] = "fact"
             mem_metadata["strategy_name"] = strategy_name
             mem_metadata["episode_id"] = episode_id
+            # relevance:按 LLM 输出的 mem["relevance"] 打分写入 payload
+            if enabled_keys:
+                try:
+                    from ..relevance import normalize_memory_relevance, build_relevance_payload
+
+                    normalized = normalize_memory_relevance(mem.get("relevance"), enabled_keys)
+                    if normalized:
+                        mem_metadata["relevance"] = build_relevance_payload(normalized, field_ids, strategy_id)
+                except Exception:
+                    logger.debug("[relevance] failed to build payload, fact kept without relevance")
             records.append((str(uuid.uuid4()), text, embed_map[text], mem_metadata))
         return records
 

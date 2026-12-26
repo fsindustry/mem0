@@ -34,7 +34,7 @@ def test_strategies_crud_routes(pg_settings):
         r = client.post("/v1/strategies", json={"name": "n", "strategy_type": "fact", "prompt": "p"}, headers=headers)
         assert r.status_code == 200
         assert r.json()["id"] == "s1"
-        store.create_strategy.assert_called_once_with("n", "fact", "p")
+        store.create_strategy.assert_called_once_with("n", "fact", "p", fields=None)
 
         r = client.get("/v1/strategies", headers=headers)
         assert r.status_code == 200

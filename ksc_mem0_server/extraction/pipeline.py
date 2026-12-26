@@ -35,6 +35,7 @@ class WorkerSpec:
     custom_instr: Optional[str]  # 默认 worker 传 global 指令(走 user_prompt 插槽);自定义 worker 传 None(global 已入 system_prompt)
     is_default: bool = False
     strategy_name: str = ""  # 落盘追溯,仅写 metadata,不参与查询过滤
+    relevance_fields: list = field(default_factory=list)  # StrategyField 列表,写时 AI 打分用
 
 
 @dataclass
@@ -185,8 +186,16 @@ class ExtractionPipeline:
         strategy_store = getattr(self.memory, "strategy_store", None)
         if strategy_store is None:
             return specs
-        for strategy in strategy_store.get_enabled_fact_strategies():  # [{strategy_id, prompt, name}]
+        for strategy in strategy_store.get_enabled_fact_strategies():  # [{strategy_id, prompt, name, fields}]
+            fields = strategy.get("fields") or []
             custom_system = build_custom_eventlog_prompt(strategy.get("prompt", ""), custom_instructions=ctx.custom_instr)
+            # relevance 字段打分契约拼入 system prompt 末尾
+            if fields:
+                from ..relevance import render_relevance_prompt
+
+                relevance_prompt = render_relevance_prompt(fields)
+                if relevance_prompt:
+                    custom_system = (custom_system or "") + relevance_prompt
             specs.append(
                 WorkerSpec(
                     strategy_id=strategy["strategy_id"],
@@ -194,6 +203,7 @@ class ExtractionPipeline:
                     custom_instr=None,  # 自定义 worker 传 None,避免 global 重复
                     is_default=False,
                     strategy_name=strategy.get("name", ""),
+                    relevance_fields=fields,
                 )
             )
         return specs
@@ -289,6 +299,7 @@ class ExtractionPipeline:
                 ctx.episode_id,
                 strategy_id=spec.strategy_id,
                 strategy_name=spec.strategy_name,
+                relevance_fields=spec.relevance_fields,
             )
             if records:
                 memory._persist_facts(records, ctx.episode_id)

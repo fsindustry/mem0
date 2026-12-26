@@ -20,11 +20,13 @@ class StrategyCreateRequest(BaseModel):
     name: str
     strategy_type: str
     prompt: str
+    fields: Optional[list] = None
 
 
 class StrategyUpdateRequest(BaseModel):
     name: Optional[str] = None
     prompt: Optional[str] = None
+    fields: Optional[list] = None
 
 
 @router.get("/types", summary="List strategy types")
@@ -40,7 +42,7 @@ def create_strategy(req: StrategyCreateRequest, runtime: ProductRuntime = Depend
     from ..sensitive.ingress import filter_model
 
     req, _ = filter_model(req, ["name", "prompt"], source="strategy_create", scope={}, runtime=runtime)
-    return runtime.strategy_store.create_strategy(req.name, req.strategy_type, req.prompt)
+    return runtime.strategy_store.create_strategy(req.name, req.strategy_type, req.prompt, fields=req.fields)
 
 
 @router.get("", summary="List strategies")
@@ -68,7 +70,7 @@ def update_strategy(strategy_id: str, req: StrategyUpdateRequest, runtime: Produ
     from ..sensitive.ingress import filter_model
 
     req, _ = filter_model(req, ["name", "prompt"], source="strategy_update", scope={}, runtime=runtime)
-    runtime.strategy_store.update_strategy(strategy_id, name=req.name, prompt=req.prompt)
+    runtime.strategy_store.update_strategy(strategy_id, name=req.name, prompt=req.prompt, fields=req.fields)
     return runtime.strategy_store.get_strategy(strategy_id)
 
 
