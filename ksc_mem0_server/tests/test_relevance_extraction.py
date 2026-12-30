@@ -44,8 +44,22 @@ def test_strategy_worker_prompt_includes_relevance_fields():
     assert len(custom.relevance_fields) == 2
 
 
-def test_weight_zero_skips_relevance_injection():
+def test_weight_zero_still_injects_relevance_fields():
+    """写时打分由策略字段决定,与检索权重无关。"""
     pipeline = _pipeline(0.0)
+    specs = pipeline._build_worker_specs(SimpleNamespace(custom_instr=None))
+    assert "相关性字段打分" in specs[1].system_prompt
+    assert len(specs[1].relevance_fields) == 2
+
+
+class _EmptyFieldStrategyStore:
+    def get_enabled_fact_strategies(self):
+        return [{"strategy_id": "s1", "name": "无字段策略", "prompt": "只提取事实", "fields": ()}]
+
+
+def test_strategy_without_fields_skips_relevance_injection():
+    pipeline = object.__new__(ExtractionPipeline)
+    pipeline.memory = SimpleNamespace(config=SimpleNamespace(), strategy_store=_EmptyFieldStrategyStore())
     specs = pipeline._build_worker_specs(SimpleNamespace(custom_instr=None))
     assert "相关性字段打分" not in specs[1].system_prompt
     assert specs[1].relevance_fields == ()

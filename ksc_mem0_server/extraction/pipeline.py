@@ -186,20 +186,17 @@ class ExtractionPipeline:
         strategy_store = getattr(self.memory, "strategy_store", None)
         if strategy_store is None:
             return specs
-        # relevance 字段打分契约:retrieval_relevance_weight>0 才注入(<=0 整链路禁用相关性打分)
-        relevance_weight = float(getattr(self.memory.config, "retrieval_relevance_weight", 0.0) or 0.0)
+        # 写时打分只看策略是否配置了 fields,与产品级检索权重无关(00ea18ec)。
         for strategy in strategy_store.get_enabled_fact_strategies():  # [{strategy_id, prompt, name, fields}]
-            fields = strategy.get("fields") or ()
+            fields = tuple(strategy.get("fields") or ())
             custom_system = build_custom_eventlog_prompt(strategy.get("prompt", ""), custom_instructions=ctx.custom_instr)
-            # relevance 字段打分契约拼入 system prompt 末尾(weight>0 且策略定义了 fields)
-            relevance_fields = ()
-            if relevance_weight > 0 and fields:
+            # relevance 字段打分契约拼入 system prompt 末尾(策略配置了 fields 即注入)
+            if fields:
                 from ..relevance import render_relevance_prompt
 
                 relevance_prompt = render_relevance_prompt(fields)
                 if relevance_prompt:
                     custom_system = (custom_system or "") + relevance_prompt
-                    relevance_fields = tuple(fields)
             specs.append(
                 WorkerSpec(
                     strategy_id=strategy["strategy_id"],
@@ -207,7 +204,7 @@ class ExtractionPipeline:
                     custom_instr=None,  # 自定义 worker 传 None,避免 global 重复
                     is_default=False,
                     strategy_name=strategy.get("name", ""),
-                    relevance_fields=relevance_fields,
+                    relevance_fields=fields,
                 )
             )
         return specs

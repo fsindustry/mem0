@@ -28,23 +28,32 @@ def _loads_request(text):
     return json.loads(text)
 
 
-def _first_message_text(request_text):
-    """从持久化 request 取首条可见非空消息正文,最多 256 个 Unicode 字符。"""
+def _session_summary_messages(request_text, *, max_messages=2, max_chars=256):
+    """从持久化 request 取前 ``max_messages`` 条可见非空消息摘要,每条 content 截断到 ``max_chars`` 个 Unicode 字符。
+
+    request 形如 ``{"args":[], "kwargs":{"messages":[{"role","content"},...]}}``。
+    返回 ``[{"role": str, "content": str}, ...]``,保持原消息顺序,最多 ``max_messages`` 条。
+    解析失败或无可见正文时返回空列表(不抛出,列表页降级为空摘要)。
+    role 缺失时记为空串;仅跳过 content 为空/非字符串的消息。
+    """
     try:
         request = _loads_request(request_text)
     except (ValueError, TypeError):
-        return ""
+        return []
     messages = (request.get("kwargs") or {}).get("messages") or []
     if not isinstance(messages, list):
-        return ""
+        return []
+    summary = []
     for message in messages:
         if not isinstance(message, dict):
             continue
         content = message.get("content")
         if not content or not isinstance(content, str):
             continue
-        return content[:256]
-    return ""
+        summary.append({"role": message.get("role", "") or "", "content": content[:max_chars]})
+        if len(summary) >= max_messages:
+            break
+    return summary
 
 
 def _format_utc(value):
@@ -207,7 +216,7 @@ class InputOperations:
                 "id": r[0],
                 "user_id": r[1],
                 "run_id": r[2],
-                "content": _first_message_text(r[3]),
+                "content": _session_summary_messages(r[3]),
                 "status": r[4],
                 "created_at": _format_utc(r[5]),
             }

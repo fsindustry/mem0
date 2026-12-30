@@ -171,13 +171,22 @@ class ExtractionRerunner:
             return None
         for strategy in strategy_store.get_enabled_fact_strategies():
             if strategy.get("strategy_id") == strategy_id:
+                # 写时打分只看策略字段,与产品级检索权重无关(00ea18ec)。
+                fields = tuple(strategy.get("fields") or ())
                 custom_system = build_custom_eventlog_prompt(strategy.get("prompt", ""), custom_instructions=custom_instr)
+                if fields:
+                    from ..relevance import render_relevance_prompt
+
+                    section = render_relevance_prompt(fields)
+                    if section:
+                        custom_system += section
                 return WorkerSpec(
                     strategy_id=strategy_id,
                     system_prompt=custom_system,
                     custom_instr=None,
                     is_default=False,
                     strategy_name=strategy.get("name", ""),
+                    relevance_fields=fields,
                 )
         logger.warning("[compensation] strategy %s not enabled/found, skip rerun", strategy_id)
         return None

@@ -28,6 +28,14 @@ def _get_env_int(name: str, default: int) -> int:
     return int(raw)
 
 
+def _get_env_float(name: str, default: float) -> float:
+    """Read a float env var; empty/unset returns default."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return float(raw)
+
+
 class MemoryItem(BaseModel):
     id: str = Field(..., description="The unique identifier for the text data")
     memory: str = Field(
@@ -99,25 +107,67 @@ class MemoryConfig(BaseModel):
         description="BM25 keyword weight in RRF fusion (semantic fixed 1.0). <=0 disables BM25 (semantic-only).",
         default_factory=lambda: float(os.getenv("RRF_KEYWORD_WEIGHT", "0") or 0),
     )
+    # 检索加权重排:语义 / 时间 / 相关性 三因子
+    retrieval_blend_enabled: bool = Field(
+        description="检索三因子加权重排总开关。默认 true,但时间/相关性权重为 0 时不改变纯语义排序。",
+        default_factory=lambda: _get_env_bool("RETRIEVAL_BLEND_ENABLED", default=True),
+    )
     retrieval_semantic_weight: float = Field(
-        description="Three-factor rerank semantic weight (>=0.5).",
-        default_factory=lambda: float(os.getenv("RETRIEVAL_SEMANTIC_WEIGHT", "1.0") or 1.0),
+        description="三因子中的语义权重,必须 >= 0.5(非语义项合计不高于 0.5,保证语义主导)。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_SEMANTIC_WEIGHT", 1.0),
     )
     retrieval_time_weight: float = Field(
-        description="Three-factor rerank time decay weight.",
-        default_factory=lambda: float(os.getenv("RETRIEVAL_TIME_WEIGHT", "0.0") or 0.0),
+        description="三因子中的时间衰减权重,默认 0(不启用)。与其余两项合计为 1。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_TIME_WEIGHT", 0.0),
     )
     retrieval_relevance_weight: float = Field(
-        description="Three-factor rerank relevance weight (per-product gate; <=0 disables).",
-        default_factory=lambda: float(os.getenv("RETRIEVAL_RELEVANCE_WEIGHT", "0.0") or 0.0),
+        description="三因子中的用户自定义相关性权重(AI 写时按用户字段打分),默认 0(不启用)。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_RELEVANCE_WEIGHT", 0.0),
     )
-    retrieval_time_halflife_days: float = Field(
-        description="Time decay half-life in days.",
-        default_factory=lambda: float(os.getenv("RETRIEVAL_TIME_HALFLIFE_DAYS", "7") or 7),
+    retrieval_time_half_life_days: float = Field(
+        description="指数衰减曲线的半衰期(天)。仅 curve=exponential 时生效,默认 7。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_TIME_HALF_LIFE_DAYS", 7.0),
+    )
+    retrieval_time_anchor: str = Field(
+        description="时间因子锚点:updated(默认)/ created / accessed。",
+        default_factory=lambda: os.environ.get("RETRIEVAL_TIME_ANCHOR", "updated"),
+    )
+    retrieval_decay_curve: str = Field(
+        description="时间衰减曲线:exponential(半衰期,默认)/ power(幂律 + floor)。",
+        default_factory=lambda: os.environ.get("RETRIEVAL_DECAY_CURVE", "exponential"),
+    )
+    retrieval_decay_power_alpha: float = Field(
+        description="幂律曲线指数 alpha,默认 0.3。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_DECAY_POWER_ALPHA", 0.3),
+    )
+    retrieval_decay_power_t0: float = Field(
+        description="幂律曲线时间尺度 t0(天),默认 30。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_DECAY_POWER_T0", 30.0),
+    )
+    retrieval_decay_floor: float = Field(
+        description="衰减分数下限,默认 0.1;0 表示不设下限。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_DECAY_FLOOR", 0.1),
+    )
+    retrieval_missing_time_score: float = Field(
+        description="记忆缺少时间戳时的时间因子分数,默认 0.5(中性)。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_MISSING_TIME_SCORE", 0.5),
+    )
+    retrieval_protect_days: float = Field(
+        description="保护期天数:写入后该天数内时间因子恒为 1。0 表示不启用。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_PROTECT_DAYS", 0.0),
+    )
+    retrieval_expire_days: float = Field(
+        description="过期天数:超过该天数后默认不再召回。0 表示不启用。须大于保护期。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_EXPIRE_DAYS", 0.0),
+    )
+    retrieval_expired_score: float = Field(
+        description="过期记忆的时间因子分数(仅 include_expired=true 时参与排序可见)。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_EXPIRED_SCORE", 0.0),
     )
     retrieval_overfetch_max: float = Field(
-        description="Candidate overfetch multiplier (ceil(limit * overfetch_max)).",
-        default_factory=lambda: float(os.getenv("RETRIEVAL_OVERFETCH_MAX", "3.0") or 3.0),
+        description="加权重排前的固定候选放大倍数(默认 3:内部取 3×top_k,重排后只返回 top_k)。"
+                    "仅时间/相关性权重 > 0 时生效;可被请求级 overfetch_factor 覆盖;范围 [1, 10],硬上限 16384。",
+        default_factory=lambda: _get_env_float("RETRIEVAL_OVERFETCH_MAX", 3.0),
     )
     profile_default_strategy: str = Field(
         description="Optional strategy id for profile default strategy prompt override (empty=disabled).",

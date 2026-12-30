@@ -46,12 +46,12 @@ def app_client():
         app.dependency_overrides.clear()
 
 
-def _session_row(operation_id="op-1", user_id="u-1", run_id="r-1", content="周末行程", status="SUCCEEDED"):
+def _session_row(operation_id="op-1", user_id="u-1", run_id="r-1", content=None, status="SUCCEEDED"):
     return {
         "id": operation_id,
         "user_id": user_id,
         "run_id": run_id,
-        "content": content,
+        "content": content if content is not None else [{"role": "user", "content": "周末行程"}],
         "status": status,
         "created_at": "2026-12-15T01:55:00.000000Z",
     }
@@ -125,7 +125,7 @@ def test_list_sessions_returns_drf_pagination_and_passes_filters(app_client):
     assert set(body) == {"count", "next", "previous", "results"}
     item = body["results"][0]
     assert set(item) == {"id", "user_id", "run_id", "content", "status", "created_at"}
-    assert item["content"] == "周末行程"
+    assert item["content"] == [{"role": "user", "content": "周末行程"}]
     operations.list_sessions.assert_called_once_with(
         user_id="u-1",
         run_id="r-1",

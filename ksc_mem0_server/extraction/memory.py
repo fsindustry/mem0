@@ -864,11 +864,12 @@ class _KscMemoryMixin:
             candidates = [c for c in candidates if not is_expired(c.get("payload"), now, ranking)]
 
         # 相关性字段加载(按 strategy_id 分组)
+        # 请求级相关性权重完全由调用方决定;产品级配置只作为未传 Ranking 时的默认值,
+        # 不再因产品级权重为 0 丢弃请求里的 RelevanceWeight(00ea18ec)。
         strategy_fields = {}
         if ranking.relevance_weight > 0:
-            product_weight = float(getattr(self.config, "retrieval_relevance_weight", 0.0) or 0.0)
             strategy_store = getattr(self, "strategy_store", None)
-            if product_weight <= 0 or strategy_store is None:
+            if strategy_store is None:
                 ranking = drop_relevance_weight(ranking)
             else:
                 try:
