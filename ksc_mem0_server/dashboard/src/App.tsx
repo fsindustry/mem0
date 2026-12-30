@@ -5,13 +5,9 @@ import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
 import MemoriesPage from "@/pages/memories/MemoriesPage";
 import SessionsPage from "@/pages/sessions/SessionsPage";
-import {
-  StrategiesPage,
-  ProfilePage,
-  SharedPage,
-  MonitorPage,
-  SettingsPage,
-} from "@/pages/PlaceholderPages";
+import StrategiesPage from "@/pages/strategies/StrategiesPage";
+import SettingsPage from "@/pages/settings/SettingsPage";
+import { ProfilePage, SharedPage, MonitorPage } from "@/pages/PlaceholderPages";
 
 export default function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
