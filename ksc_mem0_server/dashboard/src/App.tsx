@@ -7,7 +7,8 @@ import MemoriesPage from "@/pages/memories/MemoriesPage";
 import SessionsPage from "@/pages/sessions/SessionsPage";
 import StrategiesPage from "@/pages/strategies/StrategiesPage";
 import SettingsPage from "@/pages/settings/SettingsPage";
-import { ProfilePage, SharedPage, MonitorPage } from "@/pages/PlaceholderPages";
+import MonitorPage from "@/pages/monitor/MonitorPage";
+import { ProfilePage, SharedPage } from "@/pages/PlaceholderPages";
 
 export default function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
