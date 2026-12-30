@@ -19,12 +19,12 @@ def test_monitor_store_upsert_and_query(product_pool):
     base = datetime(2026, 12, 9, 10, 0, 0, tzinfo=timezone.utc)
     # 写两个 10 分钟桶的 token_input_tokens
     store.write_rows([
-        (base, "token_input_tokens", '{"model_type":"chat","model_name":"gpt-4"}', 100),
-        (base + timedelta(minutes=10), "token_input_tokens", '{"model_type":"chat","model_name":"gpt-4"}', 200),
+        (base, "token_input_tokens", "", '{"model_type":"chat","model_name":"gpt-4"}', 100),
+        (base + timedelta(minutes=10), "token_input_tokens", "", '{"model_type":"chat","model_name":"gpt-4"}', 200),
     ])
     # upsert 同主键更新 value
     store.write_rows([
-        (base, "token_input_tokens", '{"model_type":"chat","model_name":"gpt-4"}', 150),
+        (base, "token_input_tokens", "", '{"model_type":"chat","model_name":"gpt-4"}', 150),
     ])
     # 查 1h 粒度(两桶合并)
     grouped = store.query(
@@ -47,7 +47,7 @@ def test_monitor_store_rollup_fills_zeros(product_pool):
     store._ensure_table()
     base = datetime(2026, 12, 9, 11, 0, 0, tzinfo=timezone.utc)
     store.write_rows([
-        (base, "storage_usage", "{}", 1000),
+        (base, "storage_usage", "", "{}", 1000),
     ])
     # 查 10m 粒度,窗口 1 小时(6 桶),只有第一桶有值,其余补 0
     grouped = store.query(

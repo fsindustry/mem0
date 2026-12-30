@@ -120,6 +120,8 @@ class _Base10mWorker:
 class TokenMetricsCollector(_Base10mWorker):
     """从 token_usage 明细按 agentkit 聚合 10min 桶 -> 写 monitor_metrics 表。
 
+    只写 Agent 级行：真实 ID 或空串；不额外写跨 Agent 汇总行。
+
     依赖 token_metrics 子系统：若 token_metrics_store / detail_table 不可用则跳过。
     """
 
@@ -155,7 +157,7 @@ class TokenMetricsCollector(_Base10mWorker):
 
     def _aggregate(
         self, start_bucket: datetime, end_bucket: datetime, detail_table: str
-    ) -> List[Tuple[Any, str, str, int]]:
+    ) -> List[Tuple[Any, str, str, str, int]]:
         """按 occurred_at(UTC) 向下取整到 10min 桶聚合 input/output token + RPM/TPM 限流次数。
 
         PG 版：时间全程 aware UTC，start/end 桶已是 UTC aware，直接传 PG 过滤 occurred_at。
@@ -167,20 +169,20 @@ class TokenMetricsCollector(_Base10mWorker):
             f"SELECT"
             f" date_trunc('hour', occurred_at)"
             f" + INTERVAL '10 minutes' * FLOOR(EXTRACT(minute FROM occurred_at)::int / 10) AS bucket,"
-            f" call_kind, model,"
+            f" call_kind, model, traffic_agent_id,"
             f" SUM(input_tokens), SUM(output_tokens),"
             f" SUM(CASE WHEN error_type=%s THEN 1 ELSE 0 END) AS rpm_cnt,"
             f" SUM(CASE WHEN error_type=%s THEN 1 ELSE 0 END) AS tpm_cnt"
             f' FROM "{detail_table}"'
             f" WHERE traffic_source='agentkit' AND occurred_at >= %s AND occurred_at < %s"
-            f" GROUP BY bucket, call_kind, model"
+            f" GROUP BY bucket, call_kind, model, traffic_agent_id"
         )
-        rows: List[Tuple[Any, str, str, int]] = []
+        rows: List[Tuple[Any, str, str, str, int]] = []
         for row in self._token_store._fetch(
             sql,
             (_TOKEN_LIMIT_RPM, _TOKEN_LIMIT_TPM, start_bucket, end_bucket),
         ):
-            bucket, call_kind, model, in_tokens, out_tokens, rpm_cnt, tpm_cnt = row
+            bucket, call_kind, model, traffic_agent_id, in_tokens, out_tokens, rpm_cnt, tpm_cnt = row
             # PG date_trunc + INTERVAL 返回 TIMESTAMPTZ；统一成 aware UTC datetime。
             if isinstance(bucket, datetime):
                 if bucket.tzinfo is None:
@@ -199,11 +201,13 @@ class TokenMetricsCollector(_Base10mWorker):
             tpm_val = int(tpm_cnt or 0)
             # 4 类分量凡该 (call_kind,model) 有明细行就写（0 也写），让序列在有调用桶连续。
             # output 仅 llm（embedding/rerank 语义无 output，不写 output 行）。
-            rows.append((bucket, _TOKEN_METRIC_INPUT, tag, in_val))
+            # 只写 Agent 级行：有 ID 写 ID，无 ID 写空串；不额外写跨 Agent 汇总行。
+            agent_id = str(traffic_agent_id or "")
+            rows.append((bucket, _TOKEN_METRIC_INPUT, agent_id, tag, in_val))
             if model_type == "llm":
-                rows.append((bucket, _TOKEN_METRIC_OUTPUT, tag, out_val))
-            rows.append((bucket, _TOKEN_METRIC_RPM_LIMITED, tag, rpm_val))
-            rows.append((bucket, _TOKEN_METRIC_TPM_LIMITED, tag, tpm_val))
+                rows.append((bucket, _TOKEN_METRIC_OUTPUT, agent_id, tag, out_val))
+            rows.append((bucket, _TOKEN_METRIC_RPM_LIMITED, agent_id, tag, rpm_val))
+            rows.append((bucket, _TOKEN_METRIC_TPM_LIMITED, agent_id, tag, tpm_val))
         return rows
 
 
@@ -238,7 +242,7 @@ class StorageMetricsCollector(_Base10mWorker):
             return
         if data_size is None:
             return
-        self._store.write_rows([(bucket, "storage_usage", _EMPTY_TAG_STR, int(data_size))])
+        self._store.write_rows([(bucket, "storage_usage", "", _EMPTY_TAG_STR, int(data_size))])
         logger.debug("[%s] wrote storage_usage=%s", self.worker_name, data_size)
 
     def _collect_storage_bytes(self) -> Optional[int]:

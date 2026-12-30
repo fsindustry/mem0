@@ -1,7 +1,9 @@
 """监控指标聚合表 `monitor_metrics_{pid}` 的读写入口（PG 版）。
 
-- 指标行模型：一行 = (10min 桶, metric_name, tag, value)。维度（token 的 model_type/model_name、
-  access 的 operation、storage 无）合并进 tag JSON 串，只放非空 key，消除稀疏列。
+- 指标行模型：一行 = (10min 桶, metric_name, traffic_agent_id, tag, value)。
+- `traffic_agent_id` 独立列参与主键；空串表示未传 Agent，真实 ID 表示对应 Agent。
+- 不额外写跨 Agent 汇总行；无 Agent 筛选时按 SUM/MAX 现场聚合。
+- tag 仍只保存 model_type/model_name 或 operation，保持 255 字符，不塞 Agent。
 - value 一律 BIGINT 整数；avg / failure_rate 在接口层从分量组合，不落小数。
 - 时间统一存 TIMESTAMPTZ（aware UTC）；查询时 aware UTC 直接传 PG。
 - 查询拉 10m 原始行后在 Python 层按粒度上卷（sum/max/last）；已出现的序列在查询
@@ -10,7 +12,7 @@
 PG 适配（psycopg3 ConnectionPool）：
 - `with self._pool.connection() as conn:` 上下文管理连接，自动 commit/rollback；
 - DDL：TIMESTAMPTZ / now() / CREATE INDEX IF NOT EXISTS；
-- UPSERT：ON CONFLICT (sampled_at, metric_name, tag) DO UPDATE SET value=EXCLUDED.value。
+- UPSERT：ON CONFLICT (sampled_at, metric_name, traffic_agent_id, tag) DO UPDATE SET value=EXCLUDED.value。
 """
 
 import json
@@ -19,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..table_naming import normalize_table_suffix
+from ..token_metrics.context import normalize_traffic_agent_id
 
 logger = logging.getLogger(__name__)
 
@@ -29,23 +32,25 @@ MONITOR_METRICS_PREFIX = "monitor_metrics"
 # 复合主键保证同一 (桶, metric, tag) 幂等覆盖，支持 worker 重算。
 _DDL = """
 CREATE TABLE IF NOT EXISTS "{table}" (
-  sampled_at  TIMESTAMPTZ  NOT NULL,
-  metric_name VARCHAR(64)  NOT NULL,
-  tag         VARCHAR(255) NOT NULL,
-  value       BIGINT       NOT NULL DEFAULT 0,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  PRIMARY KEY (sampled_at, metric_name, tag)
+  sampled_at       TIMESTAMPTZ  NOT NULL,
+  metric_name      VARCHAR(64)  NOT NULL,
+  traffic_agent_id VARCHAR(128) NOT NULL DEFAULT '',
+  tag              VARCHAR(255) NOT NULL,
+  value            BIGINT       NOT NULL DEFAULT 0,
+  created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+  PRIMARY KEY (sampled_at, metric_name, traffic_agent_id, tag)
 )
 """
 
 _INDEX_DDL = 'CREATE INDEX IF NOT EXISTS "idx_{table}_metric_time" ON "{table}" (metric_name, sampled_at)'
+_AGENT_INDEX_DDL = 'CREATE INDEX IF NOT EXISTS "idx_{table}_agent_time" ON "{table}" (traffic_agent_id, sampled_at)'
 
 # 写入列（created_at 由 DEFAULT 填充）
-_COLUMNS = ("sampled_at", "metric_name", "tag", "value")
+_COLUMNS = ("sampled_at", "metric_name", "traffic_agent_id", "tag", "value")
 _INSERT_SQL = (
     'INSERT INTO "{table}" (' + ",".join(f'"{c}"' for c in _COLUMNS) + ")"
     " VALUES (" + ",".join(["%s"] * len(_COLUMNS)) + ")"
-    " ON CONFLICT (sampled_at, metric_name, tag) DO UPDATE SET value = EXCLUDED.value"
+    " ON CONFLICT (sampled_at, metric_name, traffic_agent_id, tag) DO UPDATE SET value = EXCLUDED.value"
 )
 
 _BUCKET_STEP = {
@@ -58,9 +63,11 @@ _BUCKET_STEP = {
 _AGG_SUM = "sum"
 _AGG_MAX = "max"
 _AGG_LAST = "last"
+_AGG_SQL = {_AGG_SUM: "SUM", _AGG_MAX: "MAX", _AGG_LAST: "MAX"}
 
-# tag 维度的固定 key 集合（只放非空值）。token 用 model_type/model_name，access 用 operation。
-_TAG_KEYS = ("model_type", "model_name", "operation")
+# tag 维度的固定 key 集合（只放非空值）。token 用 model_type/model_name，access 用 operation；
+# 查询 Agent 行时会合并 traffic_agent_id 到返回 tag，供接口层输出。
+_TAG_KEYS = ("model_type", "model_name", "operation", "traffic_agent_id")
 _EMPTY_TAG_STR = "{}"
 
 
@@ -122,26 +129,84 @@ class MonitorMetricsStore:
             with conn.cursor() as cur:
                 cur.execute(_DDL.format(table=self.table))
                 cur.execute(_INDEX_DDL.format(table=self.table))
+                cur.execute(_AGENT_INDEX_DDL.format(table=self.table))
+                self._ensure_primary_key(cur)
             conn.commit()
         logger.info("[monitor_metrics] table ready table=%s", self.table)
+
+    def _ensure_primary_key(self, cur) -> None:
+        """把旧主键升级为包含 traffic_agent_id（向后兼容）。
+
+        新表由 DDL 直接带正确主键；旧表（无 traffic_agent_id 列或主键不含它）
+        需先补列再改主键。PG: ALTER TABLE ... ADD COLUMN IF NOT EXISTS / DROP/ADD CONSTRAINT。
+        """
+        expected = ("sampled_at", "metric_name", "traffic_agent_id", "tag")
+        cur.execute(
+            "SELECT a.attname"
+            " FROM pg_index i"
+            " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
+            " WHERE i.indrelid = %s::regclass AND i.indisprimary"
+            " ORDER BY array_position(i.indkey, a.attnum)",
+            (self.table,),
+        )
+        primary = tuple(str(row[0]) for row in cur.fetchall())
+        if primary == expected:
+            return
+        # 补列（IF NOT EXISTS 兼容旧表无该列的情况）
+        cur.execute(
+            f'ALTER TABLE "{self.table}" ADD COLUMN IF NOT EXISTS "traffic_agent_id"'
+            " VARCHAR(128) NOT NULL DEFAULT ''"
+        )
+        # 找到旧主键约束名并删除
+        cur.execute(
+            "SELECT conname FROM pg_constraint"
+            " WHERE conrelid = %s::regclass AND contype='p'",
+            (self.table,),
+        )
+        for (conname,) in cur.fetchall():
+            cur.execute(f'ALTER TABLE "{self.table}" DROP CONSTRAINT "{conname}"')
+        columns = ", ".join(f'"{name}"' for name in expected)
+        cur.execute(f'ALTER TABLE "{self.table}" ADD PRIMARY KEY ({columns})')
+        logger.warning(
+            "[monitor_metrics] primary key upgraded table=%s old=%s",
+            self.table,
+            list(primary),
+        )
 
     # ------------------------------------------------------------------
     # 写入
     # ------------------------------------------------------------------
 
     def write_rows(self, rows: Sequence[tuple]) -> int:
-        """批量 upsert 指标行；重复写同 (桶, metric, tag) 覆盖（幂等，支持重算）。
+        """批量 upsert 指标行；重复写同 (桶, metric, agent, tag) 覆盖。
 
-        rows 元组顺序：(sampled_at, metric_name, tag_str, value)
+        rows 元组顺序：(sampled_at, metric_name, traffic_agent_id, tag_str, value)
         sampled_at 可 aware 或 naive，内部转 aware UTC 落库（TIMESTAMPTZ）。
         tag_str 为 JSON 串（如 '{"model_name":"glm-5.2","model_type":"llm"}'），插入 tag VARCHAR 列。
         """
         if not rows:
             return 0
-        payload = [
-            (_to_aware_utc(r[0]), str(r[1]), str(r[2]), int(r[3]))
-            for r in rows
-        ]
+        payload = []
+        for row in rows:
+            try:
+                size = len(row)
+            except TypeError as exc:
+                raise ValueError("monitor metric row must be a sized tuple/list") from exc
+            if size != 5:
+                raise ValueError(
+                    "monitor metric row must be "
+                    "(sampled_at, metric_name, traffic_agent_id, tag, value); "
+                    f"got {size} fields"
+                )
+            payload.append(
+                (
+                    _to_aware_utc(row[0]),
+                    str(row[1]),
+                    normalize_traffic_agent_id(row[2]),
+                    str(row[3]),
+                    int(row[4]),
+                )
+            )
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.executemany(_INSERT_SQL.format(table=self.table), payload)
@@ -159,6 +224,7 @@ class MonitorMetricsStore:
         end: datetime,
         granularity: str,
         agg: str = _AGG_SUM,
+        traffic_agent_ids: Optional[Sequence[str]] = None,
     ) -> Dict[Tuple[str, str], List[Tuple[str, str]]]:
         """按粒度上卷查询，返回按 (metric_name, tag_str) 分组的时间序列。
 
@@ -168,6 +234,8 @@ class MonitorMetricsStore:
         - 1h/1d 粒度：Python 层按上卷桶聚合（agg：sum/max/last）
         - 无数据序列在查询窗口 [start, end) 内按 granularity 补 "0"（首前末后也补，
           即已出现序列填满整个窗口）；完全没出现过的序列不在此结果中。采样值转字符串
+
+        `traffic_agent_ids` 非空时按列精确过滤；为空时按 SUM/MAX 现场聚合跨 Agent 行。
         """
         if not metric_names:
             return {}
@@ -176,20 +244,64 @@ class MonitorMetricsStore:
         if agg not in (_AGG_SUM, _AGG_MAX, _AGG_LAST):
             raise ValueError(f"unsupported agg: {agg}")
 
-        placeholders = ",".join(["%s"] * len(metric_names))
-        sql = (
-            f'SELECT sampled_at, metric_name, tag, value'
-            f' FROM "{self.table}"'
-            f" WHERE metric_name IN ({placeholders})"
-            f" AND sampled_at >= %s AND sampled_at < %s"
-            f" ORDER BY sampled_at"
-        )
         start_utc = _to_aware_utc(start)
         end_utc = _to_aware_utc(end)
-        params = tuple(metric_names) + (start_utc, end_utc)
-        rows = self._fetch(sql, params)
+        placeholders = ",".join(["%s"] * len(metric_names))
+        if isinstance(traffic_agent_ids, str):
+            traffic_agent_ids = (traffic_agent_ids,)
+        wanted = []
+        for raw in traffic_agent_ids or ():
+            agent_id = normalize_traffic_agent_id(raw)
+            if agent_id and agent_id not in wanted:
+                wanted.append(agent_id)
+
+        if wanted:
+            agent_placeholders = ",".join(["%s"] * len(wanted))
+            sql = (
+                f"SELECT sampled_at, metric_name, traffic_agent_id, tag, value"
+                f' FROM "{self.table}"'
+                f" WHERE metric_name IN ({placeholders})"
+                " AND sampled_at >= %s AND sampled_at < %s"
+                f" AND traffic_agent_id IN ({agent_placeholders})"
+                " ORDER BY sampled_at"
+            )
+            params = tuple(metric_names) + (start_utc, end_utc) + tuple(wanted)
+            rows = []
+            for sampled_at, metric_name, agent_id, tag, value in self._fetch(sql, params):
+                dims = _tag_from_str(str(tag or _EMPTY_TAG_STR))
+                dims["traffic_agent_id"] = str(agent_id or "")
+                rows.append((sampled_at, metric_name, _tag_to_str(dims), value))
+        else:
+            agg_func = _AGG_SQL[agg]
+            sql = (
+                f"SELECT sampled_at, metric_name, tag, {agg_func}(value) AS value"
+                f' FROM "{self.table}"'
+                f" WHERE metric_name IN ({placeholders})"
+                " AND sampled_at >= %s AND sampled_at < %s"
+                " GROUP BY sampled_at, metric_name, tag"
+                " ORDER BY sampled_at"
+            )
+            params = tuple(metric_names) + (start_utc, end_utc)
+            rows = self._collapse_traffic_agent_rows(self._fetch(sql, params))
 
         return self._rollup(rows, granularity, agg, start_utc, end_utc)
+
+    @staticmethod
+    def _collapse_traffic_agent_rows(rows: List[tuple]) -> List[tuple]:
+        """兼容旧数据：把历史 tag 中可能存在的 traffic_agent_id 折叠掉。
+
+        正常写入已不再把 Agent 放进 aggregate 表；该方法只处理旧版本留下的行，
+        确保无筛选查询的跨 Agent 汇总语义不变。
+        """
+        collapsed: List[tuple] = []
+        for row in rows:
+            dims = _tag_from_str(str(row[2] or _EMPTY_TAG_STR))
+            if "traffic_agent_id" not in dims:
+                collapsed.append(row)
+                continue
+            dims.pop("traffic_agent_id", None)
+            collapsed.append((row[0], row[1], _tag_to_str(dims), row[3]))
+        return collapsed
 
     def _rollup(
         self,

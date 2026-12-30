@@ -57,6 +57,12 @@ _AGENT_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
 _RUN_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "mem0_run_id", default=None
 )
+# 调用方 Agent 维度：HTTP 入口的 X-KSC-AgentId 归一化值。与业务归属的
+# user_id/agent_id/run_id 完全独立，不能复用 _AGENT_ID，否则会把成本归因
+# 与记忆 scope 混为一谈。后台 EventLog / 异步 add 同样必须随 ctx 携带。
+_TRAFFIC_AGENT_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "mem0_traffic_agent_id", default=None
+)
 _PRODUCT_ID: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "mem0_product_id", default=None
 )
@@ -152,12 +158,33 @@ def traffic_scope(source: Optional[str]) -> Iterator[None]:
         _TRAFFIC_SOURCE.reset(token)
 
 
+@contextmanager
+def traffic_agent_scope(agent_id: Optional[str]) -> Iterator[None]:
+    """在作用域内固定调用方 Agent ID（X-KSC-AgentId 归一化值）。
+
+    None 表示沿用外层值；空串表示明确无该维度。与 traffic_scope 一样，
+    后台线程从 ctx 恢复时需要显式设置。
+    """
+    if agent_id is None:
+        yield
+        return
+    token = _TRAFFIC_AGENT_ID.set(normalize_traffic_agent_id(agent_id))
+    try:
+        yield
+    finally:
+        _TRAFFIC_AGENT_ID.reset(token)
+
+
 def current_api_key_fp() -> str:
     return _API_KEY_FP.get() or ""
 
 
 def current_traffic_source() -> str:
     return _TRAFFIC_SOURCE.get() or ""
+
+
+def current_traffic_agent_id() -> str:
+    return _TRAFFIC_AGENT_ID.get() or ""
 
 
 @contextmanager
@@ -185,6 +212,19 @@ def normalize_entity_id(raw) -> str:
 
     只做记录，不参与鉴权或过滤，因此不做字符白名单校验——上游 ID 可能有任意
     Unicode。截断与列宽保持一致，避免写库报错导致整批事件被丢弃。
+    """
+    if raw is None:
+        return ""
+    if isinstance(raw, (list, tuple, set)):
+        raw = next(iter(raw), "")
+    return str(raw).strip()[:_ENTITY_ID_MAX_LEN]
+
+
+def normalize_traffic_agent_id(raw) -> str:
+    """调用方 Agent ID 归一化：去空白并截断到列宽，保留大小写与 Unicode。
+
+    该值来自请求头 `X-KSC-AgentId`，是成本中心精确筛选的键，不做字符替换。
+    截断只为与 VARCHAR(128) 列宽一致，避免写库失败丢整批计量事件。
     """
     if raw is None:
         return ""

@@ -24,6 +24,7 @@ from .context import (
     current_operation_name,
     current_request_id,
     current_run_id,
+    current_traffic_agent_id,
     current_traffic_source,
     current_usage_tag,
     current_user_id,
@@ -97,6 +98,8 @@ class TokenUsageEvent:
     # 流量来源（X-Traffic-Source 归一化值）。随 ctx 跨线程携带，写入明细表供
     # monitor_metrics 按 agentkit 过滤 token 用量。
     traffic_source: str = ""
+    # 调用方 Agent（X-KSC-AgentId 归一化值），与业务 agent_id 独立。
+    traffic_agent_id: str = ""
 
     def __post_init__(self) -> None:
         # 模型未返回 id 时（embedding / rerank / 失败调用）本地生成，保证单次调用可标识。
@@ -130,6 +133,7 @@ def _base_fields(
         "strategy_id": strategy_id or "",
         "api_key_fp": current_api_key_fp(),
         "traffic_source": current_traffic_source(),
+        "traffic_agent_id": current_traffic_agent_id(),
         "user_id": current_user_id(),
         "agent_id": current_agent_id(),
         "run_id": current_run_id(),

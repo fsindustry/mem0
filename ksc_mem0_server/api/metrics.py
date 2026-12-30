@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..auth import get_runtime as require_product_auth
 from ..runtime.product import ProductRuntime
+from ..token_metrics.context import normalize_traffic_agent_id
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,16 @@ def _validate_range(start: datetime, end: datetime) -> None:
         raise HTTPException(status_code=400, detail="RANGE_TOO_LARGE: 最大 90 天")
 
 
+def _split_traffic_agent_ids(raw: Optional[str]) -> List[str]:
+    """解析可选的 traffic_agent_id（单值或逗号分隔），空值表示不筛选。"""
+    result: List[str] = []
+    for part in str(raw or "").split(","):
+        value = normalize_traffic_agent_id(part)
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
 def _build_response(
     series: List[Dict[str, Any]],
     params: MetricsQueryParams,
@@ -117,10 +128,14 @@ def _build_response(
 @router.get("/token", summary="Token 用量趋势")
 def metrics_token(
     params: MetricsQueryParams = Depends(_common_params),
+    traffic_agent_id: Optional[str] = Query(None, description="调用方 Agent ID；逗号分隔可多选"),
     runtime: ProductRuntime = Depends(require_product_auth),
 ):
     store = _get_store(runtime)
-    grouped = store.query(
+    agent_ids = _split_traffic_agent_ids(traffic_agent_id)
+    # token 序列：消耗趋势（input/output token）+ 限流次数（RPM/TPM）。
+    # 全部按 SUM 上卷：token 是累计量，限流是次数，跨桶相加语义一致。
+    query_kwargs = dict(
         metric_names=[
             "token_input_tokens",
             "token_output_tokens",
@@ -132,6 +147,9 @@ def metrics_token(
         granularity=params.granularity,
         agg="sum",
     )
+    if agent_ids:
+        query_kwargs["traffic_agent_ids"] = agent_ids
+    grouped = store.query(**query_kwargs)
     from ..monitor.store import _tag_from_str
 
     series: List[Dict[str, Any]] = []
@@ -142,6 +160,8 @@ def metrics_token(
             metric["model_type"] = tag["model_type"]
         if tag.get("model_name"):
             metric["model_name"] = tag["model_name"]
+        if tag.get("traffic_agent_id"):
+            metric["traffic_agent_id"] = tag["traffic_agent_id"]
         series.append({"metric": metric, "values": values})
     return _build_response(series, params)
 
@@ -149,10 +169,17 @@ def metrics_token(
 @router.get("/access", summary="API 调用量趋势")
 def metrics_access(
     params: MetricsQueryParams = Depends(_common_params),
+    traffic_agent_id: Optional[str] = Query(None, description="调用方 Agent ID；逗号分隔可多选"),
     runtime: ProductRuntime = Depends(require_product_auth),
 ):
     store = _get_store(runtime)
-    return _build_response(_access_series(store, params), params)
+    agent_ids = _split_traffic_agent_ids(traffic_agent_id)
+    warnings = []
+    if not agent_ids:
+        warnings.append(
+            "ACCESS_P95_APPROXIMATED: 未按 Agent 筛选时，p95 为各 Agent p95 的最大值"
+        )
+    return _build_response(_access_series(store, params, agent_ids), params, warnings)
 
 
 @router.get("/storage", summary="存储用量趋势")
@@ -202,7 +229,11 @@ def _new_access_slot() -> Dict[str, int]:
     return {"call_count": 0, "latency_sum": 0, "max": 0, "p95": 0, "fail_count": 0}
 
 
-def _access_series(store, params: MetricsQueryParams) -> List[Dict[str, Any]]:
+def _access_series(
+    store,
+    params: MetricsQueryParams,
+    traffic_agent_ids: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     from ..monitor.store import _tag_from_str
 
     common = dict(
@@ -210,29 +241,39 @@ def _access_series(store, params: MetricsQueryParams) -> List[Dict[str, Any]]:
         end=params.end,
         granularity=params.granularity,
     )
+    if traffic_agent_ids:
+        common["traffic_agent_ids"] = traffic_agent_ids
+    # sum 查询只消费 sum 类分量、max 查询只消费 max 类分量——严格绑定，避免任一查询
+    # 返回超预期 metric 时被误聚合（如 sum 查询夹带 max 值会被当 max 累加，结果偏大）。
     queries = (
         (store.query(metric_names=_ACCESS_SUM_METRICS, agg="sum", **common), "sum"),
         (store.query(metric_names=_ACCESS_MAX_METRICS, agg="max", **common), "max"),
     )
-    by_op: Dict[str, Dict[str, Dict[str, int]]] = {}
+    by_op: Dict[Tuple[str, str], Dict[str, Dict[str, int]]] = {}
     for grouped, mode in queries:
         for (metric_name, tag_str), values in grouped.items():
             mapping = _ACCESS_SLOT_FIELDS.get(metric_name)
             if mapping is None or mapping[1] != mode:
                 continue
-            operation = _tag_from_str(tag_str).get("operation", "")
+            tag = _tag_from_str(tag_str)
+            operation = tag.get("operation", "")
+            agent_id = tag.get("traffic_agent_id", "")
+            key = (operation, agent_id)
             field = mapping[0]
             for ts, val in values:
-                slot = by_op.setdefault(operation, {}).setdefault(ts, _new_access_slot())
+                slot = by_op.setdefault(key, {}).setdefault(ts, _new_access_slot())
                 num = int(val)
                 slot[field] = slot[field] + num if mode == "sum" else max(slot[field], num)
 
     series: List[Dict[str, Any]] = []
-    for operation, ts_map in by_op.items():
+    for (operation, agent_id), ts_map in by_op.items():
         for metric_name, getter in _ACCESS_OUTPUT_METRICS:
             points = _build_access_points(ts_map, getter)
             if points:
-                series.append({"metric": {"__name__": metric_name, "operation": operation}, "values": points})
+                metric = {"__name__": metric_name, "operation": operation}
+                if agent_id:
+                    metric["traffic_agent_id"] = agent_id
+                series.append({"metric": metric, "values": points})
     return series
 
 

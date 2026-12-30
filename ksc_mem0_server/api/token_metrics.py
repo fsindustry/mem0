@@ -21,11 +21,12 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ksc_mem0_server.auth import get_runtime
 from ksc_mem0_server.runtime.product import ProductRuntime
 from ksc_mem0_server.token_metrics.enums import TAG_ORDER, CallKind, UsageTag
+from ksc_mem0_server.token_metrics.context import normalize_traffic_agent_id
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,13 @@ class MetricsFilter(TimeRangeRequest):
     tag: Optional[List[str]] = None
     call_kind: Optional[List[str]] = None
     model: Optional[List[str]] = None
+    traffic_agent_id: Optional[List[str]] = None
+
+    @field_validator("tag", "call_kind", "model", "traffic_agent_id", mode="before")
+    @classmethod
+    def _accept_csv_string(cls, value):
+        """兼容逗号分隔字符串；后续统一由 `_split_csv` 拆分。"""
+        return [value] if isinstance(value, str) else value
 
 
 class TrendRequest(MetricsFilter):
@@ -113,6 +121,21 @@ def _split_csv(values: Any) -> List[str]:
             if part:
                 out.append(part)
     return out
+
+
+def _split_traffic_agent_ids(values: Any) -> List[str]:
+    """调用方 Agent 筛选值：兼容数组/逗号分隔，归一化口径与请求头一致。"""
+    result: List[str] = []
+    for raw in _split_csv(values):
+        value = normalize_traffic_agent_id(raw)
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
+def _agent_kwargs(agent_ids: List[str]) -> Dict[str, Any]:
+    """仅在确有 Agent 筛选时附加关键字参数，保持旧 store 调用兼容。"""
+    return {"traffic_agent_ids": agent_ids} if agent_ids else {}
 
 
 def _validate_filters(tags: List[str], kinds: List[str]) -> None:
@@ -241,11 +264,14 @@ async def token_metrics_summary(
     tz = _parse_timezone(body.timezone)
     tags = _split_csv(body.tag)
     kinds = _split_csv(body.call_kind)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters(tags, kinds)
     start_dt, end_dt, _ = _resolve_range(body.range, body.start, body.end, tz)
 
     store = _get_store(runtime)
-    raw = await asyncio.to_thread(store.summary, start_dt, end_dt, tags, kinds)
+    raw = await asyncio.to_thread(
+        store.summary, start_dt, end_dt, tags, kinds, **_agent_kwargs(agent_ids)
+    )
     chat = raw.get(CallKind.CHAT.value, {})
     emb = raw.get(CallKind.EMBEDDING.value, {})
     rerank = raw.get(CallKind.RERANK.value, {})
@@ -284,6 +310,7 @@ async def token_metrics_trend(
     tags = _split_csv(body.tag)
     kinds = _split_csv(body.call_kind)
     models = _split_csv(body.model)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters(tags, kinds)
     start_dt, end_dt, preset = _resolve_range(body.range, body.start, body.end, tz)
     bucket = body.bucket
@@ -294,7 +321,15 @@ async def token_metrics_trend(
     store = _get_store(runtime)
     offset_minutes = int((end_dt.astimezone(tz).utcoffset() or timedelta()).total_seconds() // 60)
     points = await asyncio.to_thread(
-        store.trend, start_dt, end_dt, bucket, tags, kinds, offset_minutes, models
+        store.trend,
+        start_dt,
+        end_dt,
+        bucket,
+        tags,
+        kinds,
+        offset_minutes,
+        models,
+        **_agent_kwargs(agent_ids),
     )
     return {"bucket": bucket, "points": _jsonable(points, tz)}
 
@@ -307,11 +342,14 @@ async def token_metrics_models(
     """返回时间范围内实际参与调用的模型，供趋势页「全部模型」下拉使用。"""
     tz = _parse_timezone(body.timezone)
     kinds = _split_csv(body.call_kind)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters([], kinds)
     start_dt, end_dt, _ = _resolve_range(body.range, body.start, body.end, tz)
 
     store = _get_store(runtime)
-    by_kind = await asyncio.to_thread(store.active_models, start_dt, end_dt, kinds)
+    by_kind = await asyncio.to_thread(
+        store.active_models, start_dt, end_dt, kinds, **_agent_kwargs(agent_ids)
+    )
     flat: List[str] = []
     for names in by_kind.values():
         for name in names:
@@ -360,11 +398,14 @@ async def token_metrics_by_tag(
     tz = _parse_timezone(body.timezone)
     tags = _split_csv(body.tag)
     kinds = _split_csv(body.call_kind)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters(tags, kinds)
     start_dt, end_dt, _ = _resolve_range(body.range, body.start, body.end, tz)
 
     store = _get_store(runtime)
-    items = await asyncio.to_thread(store.by_tag, start_dt, end_dt, tags, kinds)
+    items = await asyncio.to_thread(
+        store.by_tag, start_dt, end_dt, tags, kinds, **_agent_kwargs(agent_ids)
+    )
     if tags:
         # 传 tag 时按筛选只返回所选业务过程；不传则固定 6 项（见 3.7.5）
         items = [i for i in items if i["usage_tag"] in tags]
@@ -384,6 +425,7 @@ async def token_metrics_calls(
     tz = _parse_timezone(body.timezone)
     tags = _split_csv(body.tag)
     kinds = _split_csv(body.call_kind)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters(tags, kinds)
 
     # 明细列表独立时间范围：近 1 小时 / 近 24 小时 / 自定义
@@ -400,7 +442,15 @@ async def token_metrics_calls(
 
     store = _get_store(runtime)
     total, items = await asyncio.to_thread(
-        store.list_calls, start_dt, end_dt, tags, kinds, body.page, body.page_size, body.order
+        store.list_calls,
+        start_dt,
+        end_dt,
+        tags,
+        kinds,
+        body.page,
+        body.page_size,
+        body.order,
+        **_agent_kwargs(agent_ids),
     )
     return {"total": total, "page": body.page, "page_size": body.page_size, "items": _jsonable(items, tz)}
 
@@ -439,13 +489,14 @@ async def token_metrics_rate_limits(
     """
     tz = _parse_timezone(body.timezone)
     kinds = _split_csv(body.call_kind)
+    agent_ids = _split_traffic_agent_ids(body.traffic_agent_id)
     _validate_filters([], kinds)
     start_dt, end_dt, _ = _resolve_range(body.range, body.start, body.end, tz)
 
     store = _get_store(runtime)
     limits, active = await asyncio.gather(
-        asyncio.to_thread(store.rate_limits, start_dt, end_dt, kinds),
-        asyncio.to_thread(store.active_models, start_dt, end_dt, kinds),
+        asyncio.to_thread(store.rate_limits, start_dt, end_dt, kinds, **_agent_kwargs(agent_ids)),
+        asyncio.to_thread(store.active_models, start_dt, end_dt, kinds, **_agent_kwargs(agent_ids)),
     )
 
     def build(metric: str) -> List[Dict[str, Any]]:

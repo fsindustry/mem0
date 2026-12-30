@@ -21,7 +21,9 @@ from .context import (
     api_key_scope,
     new_request_id,
     normalize_request_id,
+    normalize_traffic_agent_id,
     request_scope,
+    traffic_agent_scope,
     traffic_scope,
 )
 
@@ -29,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-Id"
 _TRAFFIC_SOURCE_HEADER = "X-Traffic-Source"
+_TRAFFIC_AGENT_ID_HEADER = "X-KSC-AgentId"
 
 # 业务路由 → function 标签(access 指标按 operation 分维度)。对齐 feat 路由路径。
 _BUSINESS_ROUTE_PATTERNS = [
@@ -83,23 +86,31 @@ class TokenMetricsContextMiddleware(BaseHTTPMiddleware):
         request_id = normalize_request_id(raw_request_id) or new_request_id("http")
         fingerprint = api_key_fingerprint(_extract_raw_key(request))
         traffic_source = _normalize_traffic_source(request.headers.get(_TRAFFIC_SOURCE_HEADER))
+        traffic_agent_id = normalize_traffic_agent_id(request.headers.get(_TRAFFIC_AGENT_ID_HEADER))
 
         start = time.time()
         status_code = 500
-        with request_scope(request_id), api_key_scope(fingerprint), traffic_scope(traffic_source):
+        with (
+            request_scope(request_id),
+            api_key_scope(fingerprint),
+            traffic_scope(traffic_source),
+            traffic_agent_scope(traffic_agent_id),
+        ):
             try:
                 response = await call_next(request)
                 status_code = response.status_code
             except Exception:
-                self._record_access(request, traffic_source, start, status_code)
+                self._record_access(request, traffic_source, start, status_code, traffic_agent_id)
                 raise
             response.headers.setdefault(REQUEST_ID_HEADER, request_id)
         # access 指标:路由到 per-product buffer(get_runtime 已设 request.state.product_runtime)
-        self._record_access(request, traffic_source, start, status_code)
+        self._record_access(request, traffic_source, start, status_code, traffic_agent_id)
         return response
 
     @staticmethod
-    def _record_access(request: Request, traffic_source: str, start: float, status_code: int) -> None:
+    def _record_access(
+        request: Request, traffic_source: str, start: float, status_code: int, traffic_agent_id: str = ""
+    ) -> None:
         try:
             runtime = getattr(request.state, "product_runtime", None)
             if runtime is None or getattr(runtime, "access_metrics_buffer", None) is None:
@@ -108,6 +119,8 @@ class TokenMetricsContextMiddleware(BaseHTTPMiddleware):
             if function_label is None:
                 return
             duration = (time.time() - start) * 1000
-            runtime.access_metrics_buffer.record(function_label, traffic_source, duration, status_code)
+            runtime.access_metrics_buffer.record(
+                function_label, traffic_source, duration, status_code, traffic_agent_id=traffic_agent_id
+            )
         except Exception:
             logger.debug("access metrics record failed", exc_info=True)

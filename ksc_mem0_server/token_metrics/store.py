@@ -23,6 +23,7 @@ from psycopg.types.json import Json
 from .enums import TAG_ORDER, CallKind
 from .records import TokenUsageEvent
 from ..table_naming import normalize_table_suffix
+from .context import normalize_traffic_agent_id
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS "{table}" (
   strategy_id        VARCHAR(64)  NOT NULL DEFAULT '',
   api_key_fp         VARCHAR(32)  NOT NULL DEFAULT '',
   traffic_source     VARCHAR(64)  NOT NULL DEFAULT '',
+  traffic_agent_id   VARCHAR(128) NOT NULL DEFAULT '',
   user_id            VARCHAR(128) NOT NULL DEFAULT '',
   agent_id           VARCHAR(128) NOT NULL DEFAULT '',
   run_id             VARCHAR(128) NOT NULL DEFAULT '',
@@ -76,9 +78,10 @@ CREATE TABLE IF NOT EXISTS "{table}" (
 )
 """
 
-# 预聚合表刻意不包含 user_id / agent_id / run_id：这些维度基数接近明细行数，
-# 放进主键会让聚合表退化成第二张明细表。将来若要做「按用户」的卡片/趋势，
-# 应另建按天（或按小时）的用户级汇总，而不是直接扩这张表。
+# 预聚合表刻意不包含 user_id / agent_id / run_id / traffic_agent_id：这些维度基数
+# 接近明细行数，放进主键会让聚合表退化成第二张明细表。按 Agent 筛选时改查明细表
+# （idx_traffic_agent_time），将来若需要长期高频按 Agent 出趋势，应另建按天/小时的
+# Agent 级汇总，而不是直接扩这张表。
 _ROLLUP_DDL = """
 CREATE TABLE IF NOT EXISTS "{table}" (
   stat_second        TIMESTAMPTZ  NOT NULL,
@@ -109,6 +112,7 @@ _DETAIL_INDEXES = [
     'CREATE INDEX IF NOT EXISTS "idx_{table}_error_time" ON "{table}" (error_type, occurred_at)',
     'CREATE INDEX IF NOT EXISTS "idx_{table}_apikey_time" ON "{table}" (api_key_fp, occurred_at)',
     'CREATE INDEX IF NOT EXISTS "idx_{table}_traffic_time" ON "{table}" (traffic_source, occurred_at)',
+    'CREATE INDEX IF NOT EXISTS "idx_{table}_traffic_agent_time" ON "{table}" (traffic_agent_id, occurred_at)',
 ]
 
 _ROLLUP_INDEXES = [
@@ -141,6 +145,7 @@ _DETAIL_COLUMNS = (
     "strategy_id",
     "api_key_fp",
     "traffic_source",
+    "traffic_agent_id",
     "user_id",
     "agent_id",
     "run_id",
@@ -258,6 +263,7 @@ class TokenMetricsStore:
             event.strategy_id,
             event.api_key_fp,
             event.traffic_source,
+            event.traffic_agent_id,
             event.user_id,
             event.agent_id,
             event.run_id,
@@ -273,13 +279,32 @@ class TokenMetricsStore:
         end: datetime,
         tags: Optional[Iterable[str]] = None,
         kinds: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> Dict[str, Dict[str, int]]:
-        where, params = self._range_where(start, end, tags, kinds, time_column="stat_second")
+        agent_ids = _clean_agent_ids(traffic_agent_ids)
+        if agent_ids:
+            where, params = self._range_where(
+                start, end, tags, kinds, traffic_agent_ids=agent_ids
+            )
+            table = self.detail_table
+            error_expr, missing_expr, count_expr = (
+                "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END)",
+                "SUM(CASE WHEN token_source='missing' THEN 1 ELSE 0 END)",
+                "COUNT(*)",
+            )
+        else:
+            where, params = self._range_where(start, end, tags, kinds, time_column="stat_second")
+            table = self.rollup_table
+            error_expr, missing_expr, count_expr = (
+                "SUM(error_count)",
+                "SUM(missing_count)",
+                "SUM(call_count)",
+            )
         sql = (
             "SELECT call_kind,"
             " SUM(input_tokens), SUM(cache_hit_tokens), SUM(cache_miss_tokens), SUM(output_tokens),"
-            " SUM(error_count), SUM(missing_count), SUM(call_count)"
-            f' FROM "{self.rollup_table}" WHERE {where} GROUP BY call_kind'
+            f" {error_expr}, {missing_expr}, {count_expr}"
+            f' FROM "{table}" WHERE {where} GROUP BY call_kind'
         )
         result: Dict[str, Dict[str, int]] = {}
         for row in self._fetch(sql, params):
@@ -300,6 +325,7 @@ class TokenMetricsStore:
         end: datetime,
         tags: Optional[Iterable[str]] = None,
         kinds: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> List[Dict[str, Any]]:
         """按 6 类业务过程聚合，每个模型类型下按模型名称分列。
 
@@ -308,12 +334,22 @@ class TokenMetricsStore:
         有元素但值为 0 表示有调用且用量为 0（前端显示 0）。两者不可混为一谈。
         模型口径用请求侧的 `model`（聚合表主键维度），响应实际模型只在明细里。
         """
-        where, params = self._range_where(start, end, tags, kinds, time_column="stat_second")
+        agent_ids = _clean_agent_ids(traffic_agent_ids)
+        if agent_ids:
+            where, params = self._range_where(
+                start, end, tags, kinds, traffic_agent_ids=agent_ids
+            )
+            table = self.detail_table
+            count_expr = "COUNT(*)"
+        else:
+            where, params = self._range_where(start, end, tags, kinds, time_column="stat_second")
+            table = self.rollup_table
+            count_expr = "SUM(call_count)"
         sql = (
             "SELECT usage_tag, call_kind, model,"
             " SUM(input_tokens), SUM(cache_hit_tokens), SUM(cache_miss_tokens), SUM(output_tokens),"
-            " SUM(call_count)"
-            f' FROM "{self.rollup_table}" WHERE {where}'
+            f" {count_expr}"
+            f' FROM "{table}" WHERE {where}'
             " GROUP BY usage_tag, call_kind, model"
         )
 
@@ -368,6 +404,7 @@ class TokenMetricsStore:
         kinds: Optional[Iterable[str]] = None,
         tz_offset_minutes: int = 0,
         models: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> List[Dict[str, Any]]:
         """按粒度聚合趋势；预聚合为 30 秒桶，更粗粒度在其上上卷。
 
@@ -386,13 +423,28 @@ class TokenMetricsStore:
         }.get(bucket)
         if fmt is None:
             raise ValueError(f"unsupported bucket: {bucket}")
-        expr = f"to_char(stat_second + INTERVAL '{offset} minutes', '{fmt}')"
-        table = self.rollup_table
-        time_column = "stat_second"
-        extra = ", SUM(error_count), SUM(missing_count)"
+        agent_ids = _clean_agent_ids(traffic_agent_ids)
+        if agent_ids:
+            table = self.detail_table
+            time_column = "occurred_at"
+            base_expr = f"{time_column} + INTERVAL '{offset} minutes'"
+            if bucket == "30s":
+                expr = (
+                    f"to_char({base_expr} - INTERVAL '1 second'"
+                    f" * (EXTRACT(second FROM {base_expr})::int % 30), '{fmt}')"
+                )
+            else:
+                expr = f"to_char({base_expr}, '{fmt}')"
+            extra = ", SUM(CASE WHEN status='error' THEN 1 ELSE 0 END), SUM(CASE WHEN token_source='missing' THEN 1 ELSE 0 END)"
+        else:
+            table = self.rollup_table
+            time_column = "stat_second"
+            expr = f"to_char(stat_second + INTERVAL '{offset} minutes', '{fmt}')"
+            extra = ", SUM(error_count), SUM(missing_count)"
 
         where, params = self._range_where(
-            start, end, tags, kinds, time_column=time_column, models=models
+            start, end, tags, kinds, time_column=time_column, models=models,
+            traffic_agent_ids=agent_ids,
         )
         sql = (
             f"SELECT {expr} AS ts, call_kind,"
@@ -452,15 +504,23 @@ class TokenMetricsStore:
         page: int = 1,
         page_size: int = 20,
         order: str = "desc",
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> Tuple[int, List[Dict[str, Any]]]:
         """按 request_id 聚合的调用明细列表。
 
         `order` 只允许 asc/desc（由 API 层校验），白名单后再拼进 SQL。
         """
         direction = "ASC" if str(order).lower() == "asc" else "DESC"
-        where, params = self._range_where(start, end, tags, kinds)
+        agent_ids = _clean_agent_ids(traffic_agent_ids)
+        where, params = self._range_where(
+            start, end, tags, kinds, traffic_agent_ids=agent_ids
+        )
         offset = max(page - 1, 0) * page_size
-        # 单条 SQL 单连接同时取 total + 分页数据(COUNT(DISTINCT) OVER() 消除 count/data 竞态 + 省 1 连接)
+        # PG 不支持窗口函数中的 COUNT(DISTINCT)(FeatureNotSupported),改用两条查询:
+        # 先取符合筛选的 distinct request_id 总数,再取分页数据。
+        count_sql = f'SELECT COUNT(*) FROM (SELECT DISTINCT request_id FROM "{self.detail_table}" WHERE {where}) _c'
+        count_rows = self._fetch(count_sql, params)
+        total = int(count_rows[0][0]) if count_rows else 0
         sql = (
             "SELECT request_id, MIN(occurred_at), MAX(usage_tag),"
             # 缓存命中/未命中只对 Chat 有意义；Embedding/Rerank 不参与这两个口径。
@@ -479,16 +539,12 @@ class TokenMetricsStore:
             " SUM(CASE WHEN call_kind='rerank' AND token_source<>'missing' THEN 1 ELSE 0 END),"
             " SUM(CASE WHEN call_kind='rerank' AND token_source='missing' THEN 1 ELSE 0 END),"
             # 预留维度：一次业务操作内取值一致，MAX 仅作聚合兜底
-            " MAX(user_id), MAX(agent_id), MAX(run_id),"
-            # 窗口函数取全量 distinct request_id 总数(不受 LIMIT 影响)
-            " COUNT(DISTINCT request_id) OVER()"
+            " MAX(user_id), MAX(agent_id), MAX(run_id), MAX(traffic_agent_id)"
             f' FROM "{self.detail_table}" WHERE {where}'
             f" GROUP BY request_id ORDER BY MIN(occurred_at) {direction} LIMIT %s OFFSET %s"
         )
         items = []
-        total = 0
         for row in self._fetch(sql, (*params, page_size, offset)):
-            total = int(row[-1])  # 末列 COUNT(DISTINCT request_id) OVER()
             items.append(
                 {
                     "request_id": str(row[0]),
@@ -512,6 +568,7 @@ class TokenMetricsStore:
                     "user_id": str(row[17] or ""),
                     "agent_id": str(row[18] or ""),
                     "run_id": str(row[19] or ""),
+                    "traffic_agent_id": str(row[20] or ""),
                 }
             )
         return total, items
@@ -522,7 +579,7 @@ class TokenMetricsStore:
             "SELECT call_id, call_kind, model, model_reported, operation_name, strategy_id,"
             " attempt, token_source, status, error_code, error_type, latency_ms, occurred_at,"
             " input_tokens, cache_hit_tokens, cache_miss_tokens, output_tokens, metering, usage_tag, request_id,"
-            " user_id, agent_id, run_id"
+            " user_id, agent_id, run_id, traffic_agent_id"
             f' FROM "{self.detail_table}" WHERE request_id=%s ORDER BY occurred_at'
         )
         rows = self._fetch(sql, (request_id,))
@@ -573,6 +630,7 @@ class TokenMetricsStore:
             "user_id": str(rows[0][20] or ""),
             "agent_id": str(rows[0][21] or ""),
             "run_id": str(rows[0][22] or ""),
+            "traffic_agent_id": str(rows[0][23] or ""),
             # 整个业务操作的状态：全部成功 / 部分失败 / 全部失败
             "status": ("ok" if all(s == "ok" for s in statuses) else
                        "error" if all(s == "error" for s in statuses) else "partial"),
@@ -585,6 +643,7 @@ class TokenMetricsStore:
         start: datetime,
         end: datetime,
         kinds: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> Dict[str, Dict[str, Dict[str, int]]]:
         """统计被限流拒绝的调用数（RPM / TPM / IPM / 批量任务）。
 
@@ -593,7 +652,9 @@ class TokenMetricsStore:
 
         TPM 为网关定义的 **Tokens Per Minute**（不是并发数）。
         """
-        where, params = self._range_where(start, end, None, kinds)
+        where, params = self._range_where(
+            start, end, None, kinds, traffic_agent_ids=_clean_agent_ids(traffic_agent_ids)
+        )
         sql = (
             "SELECT call_kind, model, error_type, COUNT(*)"
             f' FROM "{self.detail_table}"'
@@ -615,14 +676,21 @@ class TokenMetricsStore:
         start: datetime,
         end: datetime,
         kinds: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> Dict[str, List[str]]:
         """时间范围内实际参与调用的模型列表，按模型类型分组。
 
         用于区分「该类模型没有调用（暂无数据）」与「有调用但限流次数为 0」。
         """
-        where, params = self._range_where(start, end, None, kinds, time_column="stat_second")
+        agent_ids = _clean_agent_ids(traffic_agent_ids)
+        if agent_ids:
+            where, params = self._range_where(start, end, None, kinds, traffic_agent_ids=agent_ids)
+            table = self.detail_table
+        else:
+            where, params = self._range_where(start, end, None, kinds, time_column="stat_second")
+            table = self.rollup_table
         sql = (
-            f'SELECT DISTINCT call_kind, model FROM "{self.rollup_table}" WHERE {where}'
+            f'SELECT DISTINCT call_kind, model FROM "{table}" WHERE {where}'
             " ORDER BY call_kind, model"
         )
         result: Dict[str, List[str]] = {}
@@ -771,6 +839,7 @@ class TokenMetricsStore:
         kinds: Optional[Iterable[str]],
         time_column: str = "occurred_at",
         models: Optional[Iterable[str]] = None,
+        traffic_agent_ids: Optional[Iterable[str]] = None,
     ) -> Tuple[str, tuple]:
         # 明细表用 occurred_at，预聚合表用 stat_second，列名不同不可混用。
         clauses = [f"{time_column} >= %s", f"{time_column} < %s"]
@@ -787,6 +856,10 @@ class TokenMetricsStore:
         if model_list:
             clauses.append("model IN (" + ",".join(["%s"] * len(model_list)) + ")")
             params.extend(model_list)
+        agent_list = _clean_agent_ids(traffic_agent_ids)
+        if agent_list:
+            clauses.append("traffic_agent_id IN (" + ",".join(["%s"] * len(agent_list)) + ")")
+            params.extend(agent_list)
         return " AND ".join(clauses), tuple(params)
 
     def _fetch(self, sql: str, params: tuple) -> List[tuple]:
@@ -794,6 +867,20 @@ class TokenMetricsStore:
             with conn.cursor() as cur:
                 cur.execute(sql, params)
                 return list(cur.fetchall())
+
+
+def _clean_agent_ids(values: Optional[Iterable[str]]) -> List[str]:
+    """归一化、过滤空值并去重，保持入参顺序；空列表等价于不筛选。"""
+    if not values:
+        return []
+    if isinstance(values, str):
+        values = (values,)
+    result: List[str] = []
+    for raw in values:
+        value = normalize_traffic_agent_id(raw)
+        if value and value not in result:
+            result.append(value)
+    return result
 
 
 def _source_state(actual: Any, missing: Any) -> Optional[str]:
