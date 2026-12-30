@@ -105,3 +105,57 @@ def test_missing_api_key_returns_401(pg_settings, monkeypatch):
             headers={"X-Product-Id": "p1", "X-API-Key": "wrong"},
         )
         assert r.status_code == 401
+
+
+def test_list_memories_paginated_single_user_newest_first(pg_settings):
+    """分页模式:单用户按 created_at 倒序,DRF 风格 count/next/previous/results。"""
+    from types import SimpleNamespace
+
+    app = create_app()
+    rt, _ = _mock_runtime()
+    # mock vector_store.list 返回带 payload 的行,mock count 返回总数
+    rt.facts.vector_store.list.return_value = [[
+        SimpleNamespace(id="b", payload={"data": "b", "created_at": "2026-01-02T00:00:00Z", "user_id": "u1"}),
+        SimpleNamespace(id="a", payload={"data": "a", "created_at": "2026-01-01T00:00:00Z", "user_id": "u1"}),
+    ]]
+    rt.facts.vector_store.count.return_value = 5
+    app.dependency_overrides[memories_get_runtime] = lambda: rt
+    with TestClient(app) as client:
+        r = client.get("/memories?user_id=u1&page=1&page_size=2", headers={"X-Product-Id": "p1"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"count", "next", "previous", "results"}
+        assert body["count"] == 5
+        assert [item["id"] for item in body["results"]] == ["b", "a"]
+        assert body["results"][0]["memory"] == "b"
+        assert body["next"] == "/memories?page=2&page_size=2"
+        assert body["previous"] is None
+    # 单用户等值时传 order_by="created_at"
+    call = rt.facts.vector_store.list.call_args
+    assert call.kwargs["order_by"] == "created_at"
+    assert call.kwargs["offset"] == 0
+    assert call.kwargs["top_k"] == 2
+
+
+def test_list_memories_paginated_last_page_no_next(pg_settings):
+    from types import SimpleNamespace
+
+    app = create_app()
+    rt, _ = _mock_runtime()
+    rt.facts.vector_store.list.return_value = [[
+        SimpleNamespace(id="a", payload={"data": "a", "created_at": "2026-01-01T00:00:00Z", "user_id": "u1"}),
+    ]]
+    rt.facts.vector_store.count.return_value = 3
+    app.dependency_overrides[memories_get_runtime] = lambda: rt
+    with TestClient(app) as client:
+        r = client.get("/memories?user_id=u1&page=2&page_size=2", headers={"X-Product-Id": "p1"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["next"] is None
+        assert body["previous"] == "/memories?page=1&page_size=2"
+        assert call_kwargs_offset(rt) == 2
+
+
+def call_kwargs_offset(rt):
+    return rt.facts.vector_store.list.call_args.kwargs["offset"]
+

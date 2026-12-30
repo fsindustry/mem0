@@ -131,9 +131,55 @@ def list_memories(
     agent_id: Optional[str] = Query(None),
     run_id: Optional[str] = Query(None),
     top_k: int = Query(20),
+    page: Optional[int] = Query(None, ge=1, description="1-based page number; enables DRF pagination when set"),
+    page_size: Optional[int] = Query(None, ge=1, le=10000, description="Page size for paginated listing"),
 ):
     filters = _scope_filters(user_id, agent_id, run_id)
+    # 分页模式:单用户按 created_at 倒序分页(DRF 风格 count/next/previous/results)。
+    # 对齐 v2.4 356a80ec:仅直接限定单个 user_id 等值时走倒序分页。
+    if page is not None or page_size is not None:
+        return _list_memories_paginated(runtime, filters, page or 1, page_size or top_k)
     return runtime.facts.get_all(top_k=top_k, filters=filters)
+
+
+def _list_memories_paginated(runtime: ProductRuntime, filters: dict, page: int, page_size: int) -> dict:
+    """单用户 Episode 按 created_at、id 倒序分页(DRF 风格)。"""
+    from urllib.parse import urlencode
+
+    store = runtime.facts.vector_store
+    offset = (page - 1) * page_size
+    # 单用户等值查询时按 created_at 倒序(episode 列表 newest-first);否则不强制排序。
+    single_user = isinstance(filters.get("user_id"), str) and filters["user_id"].strip() not in ("", "*")
+    order_by = "created_at" if single_user else None
+    raw = store.list(filters=filters, top_k=page_size, offset=offset, order_by=order_by)
+    rows = raw[0] if raw and isinstance(raw[0], list) else (raw or [])
+    total = store.count(filters=filters)
+
+    promoted = ("user_id", "agent_id", "run_id", "actor_id", "role", "attributed_to", "expiration_date")
+    core = {"data", "hash", "created_at", "updated_at", "id", "text_lemmatized", "attributed_to", *promoted}
+    results = []
+    for mem in rows:
+        payload = mem.payload or {}
+        item = {
+            "id": str(mem.id),
+            "memory": payload.get("data", ""),
+            "hash": payload.get("hash"),
+            "created_at": payload.get("created_at"),
+            "updated_at": payload.get("updated_at"),
+        }
+        for key in promoted:
+            if key in payload:
+                item[key] = payload[key]
+        additional = {k: v for k, v in payload.items() if k not in core}
+        if additional:
+            item["metadata"] = additional
+        results.append(item)
+
+    last_page = max(1, (total + page_size - 1) // page_size)
+    base = "/memories?"
+    next_url = base + urlencode({"page": page + 1, "page_size": page_size}) if page < last_page else None
+    previous_url = base + urlencode({"page": page - 1, "page_size": page_size}) if page > 1 else None
+    return {"count": total, "next": next_url, "previous": previous_url, "results": results}
 
 
 @router.get("/memories/{memory_id}", summary="Get a memory")

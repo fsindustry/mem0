@@ -513,7 +513,9 @@ class PGVector(VectorStoreBase):
     def list(
         self,
         filters: Optional[dict] = None,
-        top_k: Optional[int] = 100
+        top_k: Optional[int] = 100,
+        offset: int = 0,
+        order_by: Optional[str] = None,
     ) -> List[OutputData]:
         """
         List all vectors in a collection.
@@ -521,6 +523,9 @@ class PGVector(VectorStoreBase):
         Args:
             filters (Dict, optional): Filters to apply to the list.
             top_k (int, optional): Number of vectors to return. Defaults to 100.
+            offset (int, optional): Number of vectors to skip (page offset). Defaults to 0.
+            order_by (str, optional): Payload key to order by descending, e.g. "created_at"
+                for newest-first pagination. None preserves the store's natural order.
 
         Returns:
             List[OutputData]: List of vectors.
@@ -528,19 +533,49 @@ class PGVector(VectorStoreBase):
         self._ensure_collection()
         filter_conditions, filter_params = _build_filter_conditions(filters)
         filter_clause = sql.SQL("WHERE " + " AND ".join(filter_conditions)) if filter_conditions else sql.SQL("")
+        order_clause = sql.SQL("")
+        if order_by:
+            # Order by a payload field descending, NULLs last; tie-break by id for stable pagination.
+            order_clause = sql.SQL(" ORDER BY (payload->>{}) DESC NULLS LAST, id DESC").format(
+                sql.Literal(order_by)
+            )
 
         with self._get_cursor() as cur:
             cur.execute(
                 sql.SQL("""
                 SELECT id, payload
                 FROM {}
-                {}
-                LIMIT %s
-                """).format(self._col(), filter_clause),
-                (*filter_params, top_k),
+                {}{}
+                LIMIT %s OFFSET %s
+                """).format(self._col(), filter_clause, order_clause),
+                (*filter_params, top_k, offset),
             )
             results = cur.fetchall()
         return [[OutputData(id=str(r[0]), score=None, payload=r[1]) for r in results]]
+
+    def count(
+        self,
+        filters: Optional[dict] = None,
+    ) -> int:
+        """
+        Count vectors in a collection matching the filters.
+
+        Args:
+            filters (Dict, optional): Filters to apply (same semantics as ``list``).
+
+        Returns:
+            int: Number of matching vectors.
+        """
+        self._ensure_collection()
+        filter_conditions, filter_params = _build_filter_conditions(filters)
+        filter_clause = sql.SQL("WHERE " + " AND ".join(filter_conditions)) if filter_conditions else sql.SQL("")
+        with self._get_cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT COUNT(*) FROM {} {}").format(self._col(), filter_clause),
+                (*filter_params,),
+            )
+            result = cur.fetchone()
+        return int(result[0]) if result else 0
 
     def __del__(self) -> None:
         """
