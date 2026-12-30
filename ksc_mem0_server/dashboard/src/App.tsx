@@ -3,9 +3,9 @@ import { useAuthStore } from "@/stores/auth";
 import MainLayout from "@/layouts/MainLayout";
 import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
+import MemoriesPage from "@/pages/memories/MemoriesPage";
+import SessionsPage from "@/pages/sessions/SessionsPage";
 import {
-  MemoriesPage,
-  SessionsPage,
   StrategiesPage,
   ProfilePage,
   SharedPage,

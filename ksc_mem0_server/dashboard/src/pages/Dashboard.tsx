@@ -1,17 +1,34 @@
-import { Card, Descriptions, Alert, Typography, Tag } from "antd";
+import { Card, Descriptions, Alert, Typography, Tag, Statistic, Table, Space } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
 import { getHealth } from "@/api/health";
+import { getStats, type StatsUser } from "@/api/stats";
 import { useAuthStore } from "@/stores/auth";
 
-const { Title, Text } = Typography;
+const { Title } = Typography;
 
-/** 首页占位:展示当前产品 + 服务健康状态。 */
+const userColumns: ColumnsType<StatsUser> = [
+  { title: "user_id", dataIndex: "user_id", width: 200 },
+  { title: "记忆总数", dataIndex: "memory_count", width: 100 },
+  { title: "fact", dataIndex: "fact_memory_count", width: 80 },
+  { title: "profile", dataIndex: "profile_memory_count", width: 90 },
+  { title: "summary", dataIndex: "summary_memory_count", width: 90 },
+  { title: "首次记忆", dataIndex: "first_memory_at", width: 180 },
+  { title: "最近记忆", dataIndex: "last_memory_at", width: 180 },
+];
+
+/** 首页:服务健康 + 统计概览。 */
 export default function Dashboard() {
   const currentProductId = useAuthStore((s) => s.currentProductId);
   const { data, isLoading, isError } = useQuery({
     queryKey: ["health"],
     queryFn: getHealth,
     refetchInterval: 10000,
+  });
+  const { data: stats, isFetching: statsLoading } = useQuery({
+    queryKey: [currentProductId, "stats"],
+    queryFn: getStats,
+    enabled: !!currentProductId,
   });
 
   return (
@@ -26,11 +43,35 @@ export default function Dashboard() {
           style={{ marginBottom: 16 }}
         />
       )}
-      <Card title="服务状态" loading={isLoading}>
+
+      <Space size={16} style={{ width: "100%", marginBottom: 16 }}>
+        <Card style={{ flex: 1 }}>
+          <Statistic title="记忆总数" value={stats?.total_memories ?? "-"} loading={statsLoading} />
+        </Card>
+        <Card style={{ flex: 1 }}>
+          <Statistic title="用户总数" value={stats?.total_users ?? "-"} loading={statsLoading} />
+        </Card>
+        <Card style={{ flex: 1 }}>
+          <Statistic
+            title="当前产品"
+            value={currentProductId ?? "未选择"}
+            loading={isLoading}
+          />
+        </Card>
+        <Card style={{ flex: 1 }}>
+          <Statistic
+            title="健康状态"
+            value={data?.status ?? (isError ? "不可达" : "-")}
+            valueStyle={{ color: isError ? "#cf1322" : "#3f8600" }}
+          />
+        </Card>
+      </Space>
+
+      <Card title="服务状态" loading={isLoading} style={{ marginBottom: 16 }}>
         {isError ? (
           <Tag color="error">不可达</Tag>
         ) : (
-          <Descriptions column={1} bordered size="small">
+          <Descriptions column={2} bordered size="small">
             <Descriptions.Item label="当前产品">
               {currentProductId ?? "未选择"}
             </Descriptions.Item>
@@ -40,14 +81,25 @@ export default function Dashboard() {
             <Descriptions.Item label="服务 product_id">
               {data?.product_id ?? "-"}
             </Descriptions.Item>
+            <Descriptions.Item label="统计生成时间">
+              {stats?.generated_at ?? "-"}
+            </Descriptions.Item>
           </Descriptions>
         )}
       </Card>
-      <Card style={{ marginTop: 16 }} title="功能菜单">
-        <Text type="secondary">
-          左侧菜单为各功能模块入口,P0 阶段为占位框架,后续逐步填充业务页面。
-        </Text>
-      </Card>
+
+      {currentProductId && (
+        <Card title="用户记忆统计">
+          <Table<StatsUser>
+            rowKey="user_id"
+            columns={userColumns}
+            dataSource={stats?.users ?? []}
+            loading={statsLoading}
+            pagination={{ pageSize: 10, showSizeChanger: true }}
+            scroll={{ x: "max-content" }}
+          />
+        </Card>
+      )}
     </div>
   );
 }
