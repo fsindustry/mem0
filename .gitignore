@@ -161,6 +161,9 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
+# Dashboard 前端构建产物(由 vite build 生成 / Docker 多阶段构建,不入库)
+ksc_mem0_server/static/
+
 # PyCharm
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore

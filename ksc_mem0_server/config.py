@@ -66,6 +66,12 @@ class Settings:
     host: str = field(default_factory=lambda: os.environ.get("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8000))
 
+    # --- Dashboard / 静态前端 ---
+    # 内置管理界面开关:开启且 static 目录存在时,FastAPI catch-all 托管前端 SPA。
+    dashboard_enabled: bool = field(default_factory=lambda: _env_bool("DASHBOARD_ENABLED", True))
+    # 前端构建产物目录(相对 ksc_mem0_server 包目录解析,默认 static/)。
+    dashboard_static_dir: str = field(default_factory=lambda: os.environ.get("DASHBOARD_STATIC_DIR", "static"))
+
     # --- digests ---
     # digest 全局单 leader 租约开关:多实例部署开启,单实例/测试关闭(默认 False,回退无协调)。
     digests_leader_lease_enabled: bool = field(default_factory=lambda: _env_bool("DIGESTS_LEADER_LEASE_ENABLED", False))

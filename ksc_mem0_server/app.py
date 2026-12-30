@@ -6,10 +6,14 @@ lifespan:启动时初始化应用库;启动失败补偿 scanner;关闭时释放�
 import logging
 import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from starlette.middleware.cors import CORSMiddleware
 
 from .api.main import api_router
+from .config import get_settings
 from .db import init_app_db
 from .extraction import ExtractionRerunner, FailureCompensationScanner
 from .runtime import get_registry
@@ -114,11 +118,20 @@ def _uninstall_token_metrics_hooks() -> None:
 
 
 def create_app() -> FastAPI:
+    s = get_settings()
     app = FastAPI(
         title="ksc-mem0 PG memory service",
         version="0.1.0",
         description="全 PostgreSQL、按 product_id 分库的多租户记忆服务(基于 mem0 SDK)。",
         lifespan=lifespan,
+    )
+    # CORS:开发期 Vite dev server(5173)跨域访问 API;生产同源不触发。
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.include_router(api_router)
     # trace 查询路由(默认禁用,TRACE_ENABLED=true 时 ProductRuntime 启动 trace runtime)
@@ -152,5 +165,25 @@ def create_app() -> FastAPI:
     @app.get("/ready", tags=["Health"])
     def ready():
         return {"ready": True}
+
+    # 内置 Dashboard:前端构建产物存在时,FastAPI catch-all 托管 SPA。
+    # catch-all 须在所有 API 路由(/v1/*、/memories、/search、/health、/ready)之后注册,
+    # 已注册路由优先匹配不会被吞;对 API 前缀路径显式 404 防止未知 API 返回 HTML。
+    if s.dashboard_enabled:
+        static_path = Path(__file__).parent / s.dashboard_static_dir
+        if static_path.is_dir():
+            index_html = static_path / "index.html"
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def spa_fallback(full_path: str):
+                # 未知 API 路径返回 404 JSON,不被 SPA 吞掉
+                if full_path.startswith("v1/") or full_path in ("memories", "search", "health", "ready"):
+                    raise HTTPException(status_code=404, detail="Not Found")
+                # 静态资源(/assets/xxx.js、favicon 等)
+                candidate = static_path / full_path
+                if full_path and candidate.is_file():
+                    return FileResponse(candidate)
+                # 前端路由(如 /page/memories)→ index.html,React Router 接管
+                return FileResponse(index_html)
 
     return app
