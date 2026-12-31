@@ -42,7 +42,10 @@ def _pgvector_user_stats(pool, table: str) -> List[Dict[str, Any]]:
 
 
 def _all_user_stats(pool) -> Dict[str, List[Dict[str, Any]]]:
-    """单连接 UNION ALL 一次查 fact/profile/summary 三张表,消除 3 次连接借还 + 快照不一致。"""
+    """单连接 UNION ALL 一次查 fact/profile/summary 三张表,消除 3 次连接借还 + 快照不一致。
+
+    空库(facts collection 未建)时跳过不存在的表,返回空结果而非报错。
+    """
     from psycopg import sql
 
     def _branch(src, table):
@@ -56,14 +59,23 @@ def _all_user_stats(pool) -> Dict[str, List[Dict[str, Any]]]:
     from ..config import get_settings
 
     s = get_settings()
-    query = sql.SQL(" UNION ALL ").join([
-        _branch("fact", s.collection_facts),
-        _branch("profile", s.collection_profile),
-        _branch("summary", s.collection_summary),
-    ])
+    # 仅查实际存在的 collection 表(facts collection 在首次 add 时才建)
+    candidates = [
+        ("fact", s.collection_facts),
+        ("profile", s.collection_profile),
+        ("summary", s.collection_summary),
+    ]
     result = {"fact": [], "profile": [], "summary": []}
     with pool.connection() as conn:
         with conn.cursor() as cur:
+            existing = []
+            for src, table in candidates:
+                cur.execute("SELECT to_regclass(%s)", (f"public.{table}",))
+                if cur.fetchone()[0] is not None:
+                    existing.append(_branch(src, table))
+            if not existing:
+                return result
+            query = sql.SQL(" UNION ALL ").join(existing)
             cur.execute(query)
             rows = cur.fetchall()
     for r in rows:
