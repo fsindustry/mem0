@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { Button, Form, Input, Space, App, Alert, Table, Tag, Tooltip, Dropdown, Checkbox, DatePicker, Tabs } from "antd";
+import { Button, Form, Input, Space, App, Alert, Table, Tag, Tooltip, Dropdown, Checkbox, DatePicker, Tabs, Drawer, Modal, Descriptions } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PageContainer from "@/components/PageContainer";
 import ConfirmButton from "@/components/ConfirmButton";
 import MemoryFormModal from "./MemoryFormModal";
 import MemoryDetailDrawer from "./MemoryDetailDrawer";
-import { listMemories, deleteMemory, type MemoryItem, type ListMemoriesParams } from "@/api/memories";
-import { getProfile } from "@/api/profile";
-import { getSummary } from "@/api/summary";
+import { listMemories, deleteMemory, updateMemory, type MemoryItem, type ListMemoriesParams } from "@/api/memories";
+import { getProfile, listProfileUsers, type ProfileUserItem } from "@/api/profile";
+import { getSummary, listSummarySessions, type SummarySessionItem } from "@/api/summary";
 import { useAuthStore } from "@/stores/auth";
 import { ReloadOutlined, DownloadOutlined, SettingOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
@@ -235,66 +235,27 @@ function FactListTab() {
   );
 }
 
-// ============ 用户画像 Tab(客户端分页,需指定 user_id) ============
-
-interface ProfileItem {
-  id: string;
-  memory: string;
-  metadata?: Record<string, unknown>;
-}
+// ============ 用户画像 Tab(按 userid 粒度) ============
 
 function ProfileListTab() {
   const currentProductId = useAuthStore((s) => s.currentProductId);
   const queryClient = useQueryClient();
-  const { message } = App.useApp();
-  const [userId, setUserId] = useState("");
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailUser, setDetailUser] = useState<string | null>(null);
 
   const { data, isFetching } = useQuery({
-    queryKey: [currentProductId, "memories-profile-tab", userId],
-    queryFn: () => getProfile({ user_id: userId, top_k: 200 }),
-    enabled: !!currentProductId && !!userId,
-  });
-  const list = ((data as { results?: ProfileItem[] })?.results) ?? [];
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteMemory(id),
-    onSuccess: () => {
-      message.success("已删除");
-      queryClient.invalidateQueries({ queryKey: [currentProductId, "memories-profile-tab", userId] });
-    },
-    onError: () => message.error("删除失败"),
+    queryKey: [currentProductId, "profile-users"],
+    queryFn: listProfileUsers,
+    enabled: !!currentProductId,
   });
 
-  const columns: ColumnsType<ProfileItem> = [
-    { title: "记忆ID", dataIndex: "id", width: 200, ellipsis: true },
-    { title: "记忆内容", dataIndex: "memory", ellipsis: true },
+  const columns: ColumnsType<ProfileUserItem> = [
+    { title: "用户ID", dataIndex: "user_id", width: 200 },
+    { title: "画像条目数", dataIndex: "profile_count", width: 120 },
+    { title: "最近更新", dataIndex: "last_updated_at", width: 200, ellipsis: true },
     {
-      title: "用户ID", width: 120, ellipsis: true,
-      render: (_: unknown, r: ProfileItem) => (r.metadata?.user_id as string) || "-",
-    },
-    {
-      title: "分类", width: 120,
-      render: (_: unknown, r: ProfileItem) => {
-        const c = r.metadata?.category as string;
-        return c ? <Tag color="blue">{typeLabel(c) !== c ? typeLabel(c) : c}</Tag> : "-";
-      },
-    },
-    {
-      title: "策略类型", width: 100,
-      render: () => <Tag color="blue">用户画像</Tag>,
-    },
-    {
-      title: "创建时间", width: 180, ellipsis: true,
-      render: (_: unknown, r: ProfileItem) => (r.metadata?.created_at as string) || "-",
-    },
-    {
-      title: "操作", width: 140,
-      render: (_: unknown, r: ProfileItem) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => setDetailId(r.id)}>详情</Button>
-          <ConfirmButton title="确认删除?" onConfirm={() => deleteMutation.mutate(r.id)} danger>删除</ConfirmButton>
-        </Space>
+      title: "操作", width: 100,
+      render: (_: unknown, r: ProfileUserItem) => (
+        <Button type="link" size="small" onClick={() => setDetailUser(r.user_id)}>详情</Button>
       ),
     },
   ];
@@ -302,89 +263,181 @@ function ProfileListTab() {
   return (
     <>
       {!currentProductId && <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />}
-      <Alert type="info" showIcon message="画像的编辑/删除复用通用 /memories/{id} 接口" style={{ marginBottom: 16 }} />
-      <Form layout="inline" style={{ marginBottom: 16 }} onFinish={() => { /* queryKey 含 userId 自动触发 */ }}>
-        <Form.Item label="用户ID">
-          <Input
-            placeholder="输入用户ID"
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            style={{ width: 240 }}
-            allowClear
-          />
-        </Form.Item>
-      </Form>
-      <Table<ProfileItem>
-        rowKey="id"
+      <Table<ProfileUserItem>
+        rowKey="user_id"
         columns={columns}
-        dataSource={list}
+        dataSource={data?.results ?? []}
         loading={isFetching}
-        pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
-        scroll={{ x: "max-content" }}
+        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个用户` }}
         size="middle"
       />
-      <MemoryDetailDrawer memoryId={detailId} onClose={() => setDetailId(null)} />
+      <ProfileDetailDrawer
+        userId={detailUser}
+        onClose={() => setDetailUser(null)}
+        onMutated={() => queryClient.invalidateQueries({ queryKey: [currentProductId, "profile-users"] })}
+      />
     </>
   );
 }
 
-// ============ 会话摘要 Tab(客户端分页,需指定 user_id) ============
-
-interface SummaryItem {
+interface ProfileEntry {
   id: string;
   memory: string;
-  section?: string;
   metadata?: Record<string, unknown>;
 }
 
-function SummaryListTab() {
+function ProfileDetailDrawer({
+  userId,
+  onClose,
+  onMutated,
+}: {
+  userId: string | null;
+  onClose: () => void;
+  onMutated: () => void;
+}) {
   const currentProductId = useAuthStore((s) => s.currentProductId);
-  const queryClient = useQueryClient();
   const { message } = App.useApp();
-  const [userId, setUserId] = useState("");
-  const [runId, setRunId] = useState("");
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editItem, setEditItem] = useState<ProfileEntry | null>(null);
+  const [editForm] = Form.useForm();
+  const { TextArea } = Input;
 
   const { data, isFetching } = useQuery({
-    queryKey: [currentProductId, "memories-summary-tab", userId, runId],
-    queryFn: () => getSummary({ user_id: userId, run_id: runId || undefined, top_k: 200 }),
-    enabled: !!currentProductId && !!userId,
+    queryKey: [currentProductId, "profile-detail", userId],
+    queryFn: () => getProfile({ user_id: userId!, top_k: 200 }),
+    enabled: !!userId,
   });
-  const list = ((data as { results?: SummaryItem[] })?.results) ?? [];
+  const list = ((data as { results?: ProfileEntry[] })?.results) ?? [];
 
-  const deleteMutation = useMutation({
+  const deleteOne = useMutation({
     mutationFn: (id: string) => deleteMemory(id),
     onSuccess: () => {
       message.success("已删除");
-      queryClient.invalidateQueries({ queryKey: [currentProductId, "memories-summary-tab", userId, runId] });
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "profile-detail", userId] });
+      onMutated();
     },
     onError: () => message.error("删除失败"),
   });
 
-  const columns: ColumnsType<SummaryItem> = [
-    { title: "记忆ID", dataIndex: "id", width: 200, ellipsis: true },
+  const deleteBatch = useMutation({
+    mutationFn: (ids: string[]) => Promise.all(ids.map((id) => deleteMemory(id))),
+    onSuccess: () => {
+      message.success(`删除 ${selectedIds.length} 条`);
+      setSelectedIds([]);
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "profile-detail", userId] });
+      onMutated();
+    },
+    onError: () => message.error("批量删除失败"),
+  });
+
+  const updateMut = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: string }) => updateMemory(id, { data }),
+    onSuccess: () => {
+      message.success("已更新");
+      setEditItem(null);
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "profile-detail", userId] });
+    },
+    onError: () => message.error("更新失败"),
+  });
+
+  const entryColumns: ColumnsType<ProfileEntry> = [
     { title: "记忆内容", dataIndex: "memory", ellipsis: true },
     {
-      title: "用户ID", width: 120, ellipsis: true,
-      render: (_: unknown, r: SummaryItem) => (r.metadata?.user_id as string) || "-",
-    },
-    {
-      title: "会话ID", width: 140, ellipsis: true,
-      render: (_: unknown, r: SummaryItem) => (r.metadata?.run_id as string) || "-",
-    },
-    { title: "章节", dataIndex: "section", width: 120, render: (s?: string) => (s ? <Tag>{s}</Tag> : "-") },
-    { title: "策略类型", width: 100, render: () => <Tag color="blue">会话摘要</Tag> },
-    {
-      title: "创建时间", width: 180, ellipsis: true,
-      render: (_: unknown, r: SummaryItem) => (r.metadata?.created_at as string) || "-",
+      title: "分类", width: 120,
+      render: (_: unknown, r: ProfileEntry) => (r.metadata?.category as string) || "-",
     },
     {
       title: "操作", width: 140,
-      render: (_: unknown, r: SummaryItem) => (
+      render: (_: unknown, r: ProfileEntry) => (
         <Space size={0}>
-          <Button type="link" size="small" onClick={() => setDetailId(r.id)}>详情</Button>
-          <ConfirmButton title="确认删除?" onConfirm={() => deleteMutation.mutate(r.id)} danger>删除</ConfirmButton>
+          <Button type="link" size="small" onClick={() => { setEditItem(r); editForm.setFieldsValue({ data: r.memory }); }}>编辑</Button>
+          <ConfirmButton title="确认删除?" onConfirm={() => deleteOne.mutate(r.id)} danger>删除</ConfirmButton>
         </Space>
+      ),
+    },
+  ];
+
+  return (
+    <Drawer title={`用户画像详情 · ${userId ?? ""}`} open={!!userId} onClose={onClose} width={760} loading={isFetching}>
+      {userId && (
+        <div>
+          <Descriptions column={1} bordered size="small" style={{ marginBottom: 16 }}>
+            <Descriptions.Item label="用户ID">{userId}</Descriptions.Item>
+            <Descriptions.Item label="画像条目数">{list.length}</Descriptions.Item>
+          </Descriptions>
+
+          <div style={{ marginBottom: 8, fontWeight: 600 }}>画像汇总</div>
+          <TextArea
+            value={list.map((m, i) => `${i + 1}. ${m.memory}`).join("\n")}
+            readOnly
+            autoSize={{ minRows: 3, maxRows: 10 }}
+            style={{ background: "rgba(128,128,128,0.1)", marginBottom: 16 }}
+          />
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <span style={{ fontWeight: 600 }}>分条目列表({list.length})</span>
+            {selectedIds.length > 0 && (
+              <ConfirmButton
+                title={`确认删除选中的 ${selectedIds.length} 条?`}
+                onConfirm={() => deleteBatch.mutate(selectedIds)}
+                danger
+                loading={deleteBatch.isPending}
+              >批量删除({selectedIds.length})</ConfirmButton>
+            )}
+          </div>
+          <Table<ProfileEntry>
+            rowKey="id"
+            columns={entryColumns}
+            dataSource={list}
+            size="small"
+            rowSelection={{
+              selectedRowKeys: selectedIds,
+              onChange: (keys: React.Key[]) => setSelectedIds(keys as string[]),
+            }}
+            pagination={{ pageSize: 10, showSizeChanger: true }}
+            scroll={{ x: "max-content" }}
+          />
+        </div>
+      )}
+
+      <Modal
+        title="编辑画像条目"
+        open={!!editItem}
+        onCancel={() => setEditItem(null)}
+        onOk={() => editForm.submit()}
+        confirmLoading={updateMut.isPending}
+      >
+        <Form form={editForm} layout="vertical" onFinish={(v) => editItem && updateMut.mutate({ id: editItem.id, data: v.data })}>
+          <Form.Item label="记忆内容" name="data" rules={[{ required: true }]}><TextArea rows={4} /></Form.Item>
+        </Form>
+      </Modal>
+    </Drawer>
+  );
+}
+
+// ============ 会话摘要 Tab(按 session 粒度) ============
+
+function SummaryListTab() {
+  const currentProductId = useAuthStore((s) => s.currentProductId);
+  const queryClient = useQueryClient();
+  const [detailSession, setDetailSession] = useState<SummarySessionItem | null>(null);
+
+  const { data, isFetching } = useQuery({
+    queryKey: [currentProductId, "summary-sessions"],
+    queryFn: listSummarySessions,
+    enabled: !!currentProductId,
+  });
+
+  const columns: ColumnsType<SummarySessionItem> = [
+    { title: "用户ID", dataIndex: "user_id", width: 160 },
+    { title: "会话ID", dataIndex: "run_id", width: 180 },
+    { title: "摘要条目数", dataIndex: "summary_count", width: 120 },
+    { title: "最近更新", dataIndex: "last_updated_at", width: 200, ellipsis: true },
+    {
+      title: "操作", width: 100,
+      render: (_: unknown, r: SummarySessionItem) => (
+        <Button type="link" size="small" onClick={() => setDetailSession(r)}>详情</Button>
       ),
     },
   ];
@@ -393,25 +446,160 @@ function SummaryListTab() {
     <>
       {!currentProductId && <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />
       }
-      <Alert type="info" showIcon message="摘要的编辑/删除复用通用 /memories/{id} 接口" style={{ marginBottom: 16 }} />
-      <Form layout="inline" style={{ marginBottom: 16 }}>
-        <Form.Item label="用户ID">
-          <Input placeholder="输入用户ID" value={userId} onChange={(e) => setUserId(e.target.value)} style={{ width: 220 }} allowClear />
-        </Form.Item>
-        <Form.Item label="会话ID">
-          <Input placeholder="会话ID(可选)" value={runId} onChange={(e) => setRunId(e.target.value)} style={{ width: 220 }} allowClear />
-        </Form.Item>
-      </Form>
-      <Table<SummaryItem>
-        rowKey="id"
+      <Table<SummarySessionItem>
+        rowKey={(r) => `${r.user_id}|${r.run_id}`}
         columns={columns}
-        dataSource={list}
+        dataSource={data?.results ?? []}
         loading={isFetching}
-        pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
-        scroll={{ x: "max-content" }}
+        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个会话` }}
         size="middle"
       />
-      <MemoryDetailDrawer memoryId={detailId} onClose={() => setDetailId(null)} />
+      <SummaryDetailDrawer
+        session={detailSession}
+        onClose={() => setDetailSession(null)}
+        onMutated={() => queryClient.invalidateQueries({ queryKey: [currentProductId, "summary-sessions"] })}
+      />
     </>
+  );
+}
+
+interface SummaryEntry {
+  id: string;
+  memory: string;
+  section?: string;
+  metadata?: Record<string, unknown>;
+}
+
+function SummaryDetailDrawer({
+  session,
+  onClose,
+  onMutated,
+}: {
+  session: SummarySessionItem | null;
+  onClose: () => void;
+  onMutated: () => void;
+}) {
+  const currentProductId = useAuthStore((s) => s.currentProductId);
+  const { message } = App.useApp();
+  const queryClient = useQueryClient();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editItem, setEditItem] = useState<SummaryEntry | null>(null);
+  const [editForm] = Form.useForm();
+  const { TextArea } = Input;
+
+  const { data, isFetching } = useQuery({
+    queryKey: [currentProductId, "summary-detail", session?.user_id, session?.run_id],
+    queryFn: () => getSummary({ user_id: session!.user_id, run_id: session!.run_id, top_k: 200 }),
+    enabled: !!session,
+  });
+  const list = ((data as { results?: SummaryEntry[] })?.results) ?? [];
+
+  const deleteOne = useMutation({
+    mutationFn: (id: string) => deleteMemory(id),
+    onSuccess: () => {
+      message.success("已删除");
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "summary-detail", session?.user_id, session?.run_id] });
+      onMutated();
+    },
+    onError: () => message.error("删除失败"),
+  });
+
+  const deleteBatch = useMutation({
+    mutationFn: (ids: string[]) => Promise.all(ids.map((id) => deleteMemory(id))),
+    onSuccess: () => {
+      message.success(`删除 ${selectedIds.length} 条`);
+      setSelectedIds([]);
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "summary-detail", session?.user_id, session?.run_id] });
+      onMutated();
+    },
+    onError: () => message.error("批量删除失败"),
+  });
+
+  const updateMut = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: string }) => updateMemory(id, { data }),
+    onSuccess: () => {
+      message.success("已更新");
+      setEditItem(null);
+      queryClient.invalidateQueries({ queryKey: [currentProductId, "summary-detail", session?.user_id, session?.run_id] });
+    },
+    onError: () => message.error("更新失败"),
+  });
+
+  const entryColumns: ColumnsType<SummaryEntry> = [
+    { title: "章节", dataIndex: "section", width: 120, render: (s?: string) => (s ? <Tag>{s}</Tag> : "-") },
+    { title: "记忆内容", dataIndex: "memory", ellipsis: true },
+    {
+      title: "操作", width: 140,
+      render: (_: unknown, r: SummaryEntry) => (
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => { setEditItem(r); editForm.setFieldsValue({ data: r.memory }); }}>编辑</Button>
+          <ConfirmButton title="确认删除?" onConfirm={() => deleteOne.mutate(r.id)} danger>删除</ConfirmButton>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <Drawer
+      title={`会话摘要详情 · ${session ? `${session.user_id} / ${session.run_id}` : ""}`}
+      open={!!session}
+      onClose={onClose}
+      width={760}
+      loading={isFetching}
+    >
+      {session && (
+        <div>
+          <Descriptions column={1} bordered size="small" style={{ marginBottom: 16 }}>
+            <Descriptions.Item label="用户ID">{session.user_id}</Descriptions.Item>
+            <Descriptions.Item label="会话ID">{session.run_id}</Descriptions.Item>
+            <Descriptions.Item label="摘要条目数">{list.length}</Descriptions.Item>
+          </Descriptions>
+
+          <div style={{ marginBottom: 8, fontWeight: 600 }}>会话摘要汇总</div>
+          <TextArea
+            value={list.map((m, i) => `${i + 1}. [${m.section ?? ""}] ${m.memory}`).join("\n")}
+            readOnly
+            autoSize={{ minRows: 3, maxRows: 10 }}
+            style={{ background: "rgba(128,128,128,0.1)", marginBottom: 16 }}
+          />
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <span style={{ fontWeight: 600 }}>分条目列表({list.length})</span>
+            {selectedIds.length > 0 && (
+              <ConfirmButton
+                title={`确认删除选中的 ${selectedIds.length} 条?`}
+                onConfirm={() => deleteBatch.mutate(selectedIds)}
+                danger
+                loading={deleteBatch.isPending}
+              >批量删除({selectedIds.length})</ConfirmButton>
+            )}
+          </div>
+          <Table<SummaryEntry>
+            rowKey="id"
+            columns={entryColumns}
+            dataSource={list}
+            size="small"
+            rowSelection={{
+              selectedRowKeys: selectedIds,
+              onChange: (keys: React.Key[]) => setSelectedIds(keys as string[]),
+            }}
+            pagination={{ pageSize: 10, showSizeChanger: true }}
+            scroll={{ x: "max-content" }}
+          />
+        </div>
+      )}
+
+      <Modal
+        title="编辑摘要条目"
+        open={!!editItem}
+        onCancel={() => setEditItem(null)}
+        onOk={() => editForm.submit()}
+        confirmLoading={updateMut.isPending}
+      >
+        <Form form={editForm} layout="vertical" onFinish={(v) => editItem && updateMut.mutate({ id: editItem.id, data: v.data })}>
+          <Form.Item label="记忆内容" name="data" rules={[{ required: true }]}><TextArea rows={4} /></Form.Item>
+        </Form>
+      </Modal>
+    </Drawer>
   );
 }

@@ -42,3 +42,15 @@ export async function triggerSummary(body: {
   const resp = await client.post("/v1/summary/trigger", body);
   return resp.data;
 }
+
+export interface SummarySessionItem {
+  user_id: string;
+  run_id: string;
+  summary_count: number;
+  last_updated_at?: string;
+}
+
+export async function listSummarySessions(): Promise<{ results: SummarySessionItem[] }> {
+  const resp = await client.get("/v1/summary/sessions");
+  return resp.data;
+}

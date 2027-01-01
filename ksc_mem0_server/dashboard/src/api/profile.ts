@@ -40,3 +40,14 @@ export async function triggerProfile(body: {
   const resp = await client.post("/v1/profile/trigger", body);
   return resp.data;
 }
+
+export interface ProfileUserItem {
+  user_id: string;
+  profile_count: number;
+  last_updated_at?: string;
+}
+
+export async function listProfileUsers(): Promise<{ results: ProfileUserItem[] }> {
+  const resp = await client.get("/v1/profile/users");
+  return resp.data;
+}

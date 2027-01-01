@@ -104,6 +104,32 @@ def _list_profile_fuzzy(runtime, user_id, strategy_id, category, page, page_size
     return {"total": total, "page": page, "page_size": page_size, "results": results, "memories": memories}
 
 
+@router.get("/users", summary="List distinct user_ids that have profile memories")
+def list_profile_users(runtime: ProductRuntime = Depends(get_runtime)):
+    """枚举有画像记忆的 distinct user_id(按 user_id 粒度列表展示用)。"""
+    from psycopg import sql
+
+    store = runtime.profile_store
+    with store.pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "SELECT metadata->>'user_id' AS uid, count(*) AS cnt, "
+                    "max(metadata->>'updated_at') AS last_at "
+                    "FROM {tbl} WHERE metadata->>'user_id' IS NOT NULL AND metadata->>'user_id' != '' "
+                    "GROUP BY metadata->>'user_id' ORDER BY last_at DESC"
+                ).format(tbl=sql.Identifier(store.collection))
+            )
+            rows = cur.fetchall()
+    return {
+        "results": [
+            {"user_id": r[0], "profile_count": int(r[1]), "last_updated_at": r[2]}
+            for r in rows
+            if r[0]
+        ]
+    }
+
+
 @router.post("/trigger", summary="Manually trigger profile generation")
 def trigger_profile(req: ProfileTriggerRequest, runtime: ProductRuntime = Depends(get_runtime)):
     event_id = runtime.trigger_profile(req.user_id, req.strategy_id, req.inputs)

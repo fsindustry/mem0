@@ -48,6 +48,33 @@ def list_summary(
     return {"results": [{"id": i["id"], "memory": i["payload"].get("data", ""), "section": i["payload"].get("section", ""), "metadata": i["payload"]} for i in items]}
 
 
+@router.get("/sessions", summary="List distinct (user_id, run_id) sessions that have summary memories")
+def list_summary_sessions(runtime: ProductRuntime = Depends(get_runtime)):
+    """枚举有摘要记忆的 distinct (user_id, run_id) 会话(按 session 粒度列表展示用)。"""
+    from psycopg import sql
+
+    store = runtime.summary_store
+    with store.pool.connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL(
+                    "SELECT metadata->>'user_id' AS uid, metadata->>'run_id' AS rid, "
+                    "count(*) AS cnt, max(metadata->>'updated_at') AS last_at "
+                    "FROM {tbl} WHERE metadata->>'user_id' IS NOT NULL AND metadata->>'user_id' != '' "
+                    "AND metadata->>'run_id' IS NOT NULL AND metadata->>'run_id' != '' "
+                    "GROUP BY metadata->>'user_id', metadata->>'run_id' ORDER BY last_at DESC"
+                ).format(tbl=sql.Identifier(store.collection))
+            )
+            rows = cur.fetchall()
+    return {
+        "results": [
+            {"user_id": r[0], "run_id": r[1], "summary_count": int(r[2]), "last_updated_at": r[3]}
+            for r in rows
+            if r[0] and r[1]
+        ]
+    }
+
+
 @router.post("/trigger", summary="Manually trigger summary generation")
 def trigger_summary(req: SummaryTriggerRequest, runtime: ProductRuntime = Depends(get_runtime)):
     event_id = runtime.trigger_summary(req.user_id, req.run_id, req.inputs)
