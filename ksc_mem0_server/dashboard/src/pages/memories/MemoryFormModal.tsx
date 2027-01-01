@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Modal, Form, Input, Select, Switch, Button, Space, App, Divider } from "antd";
+import { Modal, Form, Input, Select, Switch, Button, App, Divider } from "antd";
 import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { addMemory, type AddRequest } from "@/api/memories";
@@ -87,26 +87,28 @@ export default function MemoryFormModal({ open, onClose }: Props) {
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item label="用户ID" name="user_id">
-          <Input placeholder="用户 ID" />
+          <Input placeholder="用户 ID" style={{ width: 240 }} />
         </Form.Item>
         <Form.Item label="Agent ID" name="agent_id">
-          <Input placeholder="Agent ID(可选)" />
+          <Input placeholder="Agent ID(可选)" style={{ width: 240 }} />
         </Form.Item>
         <Form.Item label="会话ID" name="run_id">
-          <Input placeholder="会话 ID(可选)" />
+          <Input placeholder="会话 ID(可选)" style={{ width: 240 }} />
         </Form.Item>
 
-        <Divider orientation="left">消息(动态多栏)</Divider>
+        <Divider orientation="left" style={{ marginTop: 8, borderColor: "#1677ff", color: "#1677ff" }}>
+          消息(动态多栏)
+        </Divider>
         <Form.List name="messages">
           {(fields, { add, remove }) => (
             <>
               {fields.map((field) => (
-                <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 8 }}>
+                <div key={field.key} style={{ display: "flex", alignItems: "flex-start", marginBottom: 8, gap: 8 }}>
                   <Form.Item
                     {...field}
                     name={[field.name, "role"]}
                     rules={[{ required: true, message: "选择 role" }]}
-                    style={{ marginBottom: 0, width: 120 }}
+                    style={{ marginBottom: 0, width: 120, flexShrink: 0 }}
                   >
                     <Select options={ROLE_OPTIONS} placeholder="role" />
                   </Form.Item>
@@ -114,14 +116,14 @@ export default function MemoryFormModal({ open, onClose }: Props) {
                     {...field}
                     name={[field.name, "content"]}
                     rules={[{ required: true, message: "输入内容" }]}
-                    style={{ marginBottom: 0, flex: 1, minWidth: 360 }}
+                    style={{ marginBottom: 0, flex: 1, minWidth: 0 }}
                   >
-                    <Input.TextArea rows={1} placeholder="消息内容" autoSize={{ minRows: 1, maxRows: 4 }} />
+                    <Input.TextArea placeholder="消息内容" autoSize={{ minRows: 2, maxRows: 8 }} />
                   </Form.Item>
                   {fields.length > 1 && (
-                    <MinusCircleOutlined onClick={() => remove(field.name)} />
+                    <MinusCircleOutlined style={{ marginTop: 8, flexShrink: 0 }} onClick={() => remove(field.name)} />
                   )}
-                </Space>
+                </div>
               ))}
               <Button type="dashed" onClick={() => add({ role: "user", content: "" })} icon={<PlusOutlined />} block>
                 追加一条消息
@@ -130,29 +132,31 @@ export default function MemoryFormModal({ open, onClose }: Props) {
           )}
         </Form.List>
 
-        <Divider orientation="left">metadata(动态多栏,可选)</Divider>
+        <Divider orientation="left" style={{ marginTop: 16, borderColor: "#1677ff", color: "#1677ff" }}>
+          metadata(动态多栏,可选)
+        </Divider>
         <Form.List name="metadata">
           {(fields, { add, remove }) => (
             <>
               {fields.map((field) => (
-                <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 8 }}>
+                <div key={field.key} style={{ display: "flex", alignItems: "flex-start", marginBottom: 8, gap: 8 }}>
                   <Form.Item
                     {...field}
                     name={[field.name, "key"]}
                     rules={[{ required: true, message: "输入 key" }]}
-                    style={{ marginBottom: 0, width: 200 }}
+                    style={{ marginBottom: 0, width: 180, flexShrink: 0 }}
                   >
                     <Input placeholder="key" />
                   </Form.Item>
                   <Form.Item
                     {...field}
                     name={[field.name, "value"]}
-                    style={{ marginBottom: 0, flex: 1, minWidth: 280 }}
+                    style={{ marginBottom: 0, flex: 1, minWidth: 0 }}
                   >
                     <Input placeholder="value" />
                   </Form.Item>
-                  <MinusCircleOutlined onClick={() => remove(field.name)} />
-                </Space>
+                  <MinusCircleOutlined style={{ marginTop: 8, flexShrink: 0 }} onClick={() => remove(field.name)} />
+                </div>
               ))}
               <Button type="dashed" onClick={() => add({ key: "", value: "" })} icon={<PlusOutlined />} block>
                 追加一项 metadata
@@ -161,8 +165,10 @@ export default function MemoryFormModal({ open, onClose }: Props) {
           )}
         </Form.List>
 
-        <Divider orientation="left">抽取设置</Divider>
-        <Form.Item label="infer(是否 LLM 抽取)" name="infer" valuePropName="checked">
+        <Divider orientation="left" style={{ marginTop: 16, borderColor: "#1677ff", color: "#1677ff" }}>
+          抽取设置
+        </Divider>
+        <Form.Item label="infer(是否 LLM 抽取)" name="infer" valuePropName="checked" style={{ marginBottom: 0 }}>
           <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
         </Form.Item>
       </Form>
