@@ -16,6 +16,7 @@ export interface MemoryItem {
   strategy_id?: string;
   strategy_type?: string;
   strategy_name?: string;
+  memory_type?: string;
   metadata?: Record<string, unknown>;
 }
 

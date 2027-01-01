@@ -10,6 +10,7 @@ import { listMemories, deleteMemory, type MemoryItem, type ListMemoriesParams } 
 import { useAuthStore } from "@/stores/auth";
 import { ReloadOutlined, DownloadOutlined, SettingOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
+import { typeLabel } from "@/utils/memoryLabels";
 
 const { RangePicker } = DatePicker;
 
@@ -93,7 +94,7 @@ export default function MemoryListPage() {
           title: "策略类型",
           dataIndex: "strategy_type",
           width: 100,
-          render: (t?: string) => (t ? <Tag color="blue">{t}</Tag> : "-"),
+          render: (t?: string) => (t ? <Tag color="blue">{typeLabel(t)}</Tag> : "-"),
         };
       case "strategy_name":
         return { title: "策略名称", dataIndex: "strategy_name", width: 120, ellipsis: true, render: (t?: string) => t || "-" };

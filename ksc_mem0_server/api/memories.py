@@ -199,11 +199,22 @@ def _list_memories_paginated(runtime: ProductRuntime, filters: dict, page: int, 
 
 @router.get("/memories/{memory_id}", summary="Get a memory")
 def get_memory(memory_id: str, runtime: ProductRuntime = Depends(get_runtime)):
-    existing, _mtype = _resolve_memory(runtime, memory_id)
+    existing, mtype = _resolve_memory(runtime, memory_id)
     if existing is None:
         from fastapi import HTTPException
 
         raise HTTPException(status_code=404, detail="Memory not found")
+    # 标注记忆类型(fact/profile/summary),供前端详情页区分展示。
+    if isinstance(existing, dict):
+        existing = {**existing, "memory_type": mtype}
+        # profile/summary store.get 返回 {id, payload};规范化出 memory 字段对齐 fact 结构。
+        if mtype in ("profile", "summary") and "payload" in existing and "memory" not in existing:
+            payload = existing.get("payload") or {}
+            existing["memory"] = payload.get("data") or payload.get("text") or ""
+            for k in ("user_id", "agent_id", "run_id", "created_at", "updated_at", "strategy_id", "strategy_type", "strategy_name", "category", "section"):
+                if k in payload and k not in existing:
+                    existing[k] = payload[k]
+            existing["metadata"] = payload
     return existing
 
 
@@ -236,8 +247,13 @@ def _resolve_memory(runtime: ProductRuntime, memory_id: str):
     """跨 fact(episode+atomic)/profile/summary 按 id 查找,返回 (existing, mtype) 或 (None, None)。
 
     fact 复用 facts.get(内部跨 episode+atomic);profile/summary 各查各自 store。
+    fact 表 id 为 uuid,profile/summary id 为 varchar;非 uuid 的 id 查 fact 会触发
+    PG 类型转换错误,此处容错跳过,继续查 profile/summary。
     """
-    fact_mem = runtime.facts.get(memory_id)
+    try:
+        fact_mem = runtime.facts.get(memory_id)
+    except Exception:
+        fact_mem = None
     if fact_mem is not None:
         return fact_mem, "fact"
     for store_attr, mtype in (("profile_store", "profile"), ("summary_store", "summary")):

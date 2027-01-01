@@ -1,4 +1,4 @@
-import { Drawer, Descriptions, Tabs, Form, Input, Button, Tag, App } from "antd";
+import { Drawer, Descriptions, Tabs, Form, Input, Button, Tag, App, Alert, Spin } from "antd";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getMemory,
@@ -10,6 +10,9 @@ import {
 import JsonBlock from "@/components/JsonBlock";
 import ConfirmButton from "@/components/ConfirmButton";
 import { useAuthStore } from "@/stores/auth";
+import { typeLabel } from "@/utils/memoryLabels";
+import { getProfile } from "@/api/profile";
+import { getSummary } from "@/api/summary";
 
 const { TextArea } = Input;
 
@@ -74,12 +77,15 @@ export default function MemoryDetailDrawer({ memoryId, onClose }: Props) {
     }
   };
 
+  const mtype = data?.memory_type;
+  const titleType = mtype ? `【${typeLabel(mtype)}】` : "";
+
   return (
     <Drawer
-      title={`记忆详情 ${memoryId ?? ""}`}
+      title={`记忆详情 ${titleType} ${memoryId ?? ""}`}
       open={!!memoryId}
       onClose={onClose}
-      width={640}
+      width={720}
       loading={isFetching}
       extra={
         <ConfirmButton
@@ -104,6 +110,11 @@ export default function MemoryDetailDrawer({ memoryId, onClose }: Props) {
                 <>
                   <Descriptions column={1} bordered size="small">
                     <Descriptions.Item label="id">{data.id}</Descriptions.Item>
+                    {mtype && (
+                      <Descriptions.Item label="记忆类型">
+                        <Tag color="blue">{typeLabel(mtype)}</Tag>
+                      </Descriptions.Item>
+                    )}
                     <Descriptions.Item label="memory">{data.memory}</Descriptions.Item>
                     {data.user_id && (
                       <Descriptions.Item label="用户ID">{data.user_id}</Descriptions.Item>
@@ -129,6 +140,18 @@ export default function MemoryDetailDrawer({ memoryId, onClose }: Props) {
                   {data.metadata && (
                     <div style={{ marginTop: 16 }}>
                       <JsonBlock value={data.metadata} label="metadata" defaultOpen />
+                    </div>
+                  )}
+                  {/* 用户画像:汇总展示该用户所有画像记忆 */}
+                  {mtype === "profile" && data.user_id && (
+                    <div style={{ marginTop: 16 }}>
+                      <ProfileSummary userId={data.user_id} />
+                    </div>
+                  )}
+                  {/* 会话摘要:汇总展示该用户所有会话摘要记忆 */}
+                  {mtype === "summary" && data.user_id && (
+                    <div style={{ marginTop: 16 }}>
+                      <SummarySummary userId={data.user_id} runId={data.run_id} />
                     </div>
                   )}
                 </>
@@ -162,6 +185,58 @@ export default function MemoryDetailDrawer({ memoryId, onClose }: Props) {
         />
       )}
     </Drawer>
+  );
+}
+
+/** 画像汇总:只读展示该用户所有画像记忆。 */
+function ProfileSummary({ userId }: { userId: string }) {
+  const currentProductId = useAuthStore((s) => s.currentProductId);
+  const { data, isFetching, isError } = useQuery({
+    queryKey: [currentProductId, "memory-detail-profile-summary", userId],
+    queryFn: () => getProfile({ user_id: userId, top_k: 100 }),
+    enabled: !!userId,
+  });
+  const list = ((data as { results?: Array<{ id?: string; memory?: string }> })?.results) ?? [];
+  return (
+    <div>
+      <div style={{ marginBottom: 8, fontWeight: 600 }}>该用户全部画像记忆汇总({list.length})</div>
+      {isFetching && <Spin size="small" />}
+      {isError && <Alert type="error" message="加载画像汇总失败" showIcon />}
+      {!isFetching && !isError && (
+        <TextArea
+          value={list.map((m, i) => `${i + 1}. ${m.memory ?? ""}`).join("\n")}
+          readOnly
+          autoSize={{ minRows: 3, maxRows: 12 }}
+          style={{ background: "rgba(128,128,128,0.1)" }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 会话摘要汇总:只读展示该用户所有会话摘要记忆。 */
+function SummarySummary({ userId, runId }: { userId: string; runId?: string }) {
+  const currentProductId = useAuthStore((s) => s.currentProductId);
+  const { data, isFetching, isError } = useQuery({
+    queryKey: [currentProductId, "memory-detail-summary-summary", userId, runId],
+    queryFn: () => getSummary({ user_id: userId, run_id: runId || undefined, top_k: 100 }),
+    enabled: !!userId,
+  });
+  const list = ((data as { results?: Array<{ id?: string; memory?: string; section?: string }> })?.results) ?? [];
+  return (
+    <div>
+      <div style={{ marginBottom: 8, fontWeight: 600 }}>该用户全部会话摘要汇总({list.length})</div>
+      {isFetching && <Spin size="small" />}
+      {isError && <Alert type="error" message="加载会话摘要汇总失败" showIcon />}
+      {!isFetching && !isError && (
+        <TextArea
+          value={list.map((m, i) => `${i + 1}. [${m.section ?? ""}] ${m.memory ?? ""}`).join("\n")}
+          readOnly
+          autoSize={{ minRows: 3, maxRows: 12 }}
+          style={{ background: "rgba(128,128,128,0.1)" }}
+        />
+      )}
+    </div>
   );
 }
 

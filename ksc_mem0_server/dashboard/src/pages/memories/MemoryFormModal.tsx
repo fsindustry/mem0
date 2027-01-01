@@ -4,6 +4,7 @@ import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { addMemory, type AddRequest } from "@/api/memories";
 import { useAuthStore } from "@/stores/auth";
+import { MEMORY_TYPE_OPTIONS } from "@/utils/memoryLabels";
 
 interface Props {
   open: boolean;
@@ -52,6 +53,7 @@ export default function MemoryFormModal({ open, onClose }: Props) {
     metadata?: Array<{ key: string; value: string }>;
     infer?: boolean;
     prompt?: string;
+    memory_type?: string;
   }) => {
     const messages = (values.messages ?? [])
       .map((m) => ({ role: m.role || "user", content: (m.content ?? "").trim() }))
@@ -75,6 +77,7 @@ export default function MemoryFormModal({ open, onClose }: Props) {
       run_id: values.run_id,
       metadata,
       infer: values.infer ?? true,
+      memory_type: values.memory_type,
       // 仅 infer=true 时使用自定义提示词,空则沿用全局策略(后端 req.prompt or custom_instructions or get_fact_prompt)
       prompt: values.infer !== false && values.prompt?.trim() ? values.prompt.trim() : undefined,
     });
@@ -107,6 +110,9 @@ export default function MemoryFormModal({ open, onClose }: Props) {
             </Form.Item>
           </Col>
         </Row>
+        <Form.Item label="记忆类型" name="memory_type" initialValue="fact">
+          <Select options={MEMORY_TYPE_OPTIONS} style={{ width: 200 }} />
+        </Form.Item>
 
         <Divider orientation="left" style={{ marginTop: 8, borderColor: "#1677ff", color: "#1677ff" }}>
           消息(动态多栏)
