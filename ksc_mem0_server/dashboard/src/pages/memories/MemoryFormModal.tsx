@@ -181,8 +181,8 @@ export default function MemoryFormModal({ open, onClose }: Props) {
         </Divider>
         <Form.Item name="infer" valuePropName="checked" style={{ marginBottom: 0 }}>
           <Space>
-            <span>infer(是否 LLM 抽取)</span>
-            <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
+            <span>LLM抽取</span>
+            <Switch checkedChildren="开" unCheckedChildren="关" />
           </Space>
         </Form.Item>
         <Form.Item noStyle shouldUpdate={(prev, cur) => prev.infer !== cur.infer}>
