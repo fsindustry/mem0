@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Modal, Form, Input, InputNumber, App } from "antd";
+import { Modal, Form, Input, Select, Switch, Button, Space, App, Divider } from "antd";
+import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { addMemory, type AddRequest } from "@/api/memories";
 import { useAuthStore } from "@/stores/auth";
@@ -9,9 +10,12 @@ interface Props {
   onClose: () => void;
 }
 
-const { TextArea } = Input;
+const ROLE_OPTIONS = [
+  { label: "user", value: "user" },
+  { label: "assistant", value: "assistant" },
+];
 
-/** 新增记忆 Modal:messages(每行一条 role|content)+ user_id/agent_id/run_id + metadata JSON。 */
+/** 新增记忆 Modal:messages 动态多栏(role+content)+ metadata 动态多栏(key+value)+ infer 开关。 */
 export default function MemoryFormModal({ open, onClose }: Props) {
   const [form] = Form.useForm();
   const { message } = App.useApp();
@@ -21,7 +25,11 @@ export default function MemoryFormModal({ open, onClose }: Props) {
   useEffect(() => {
     if (open) {
       form.resetFields();
-      form.setFieldsValue({ infer: true, top_k: 20 });
+      form.setFieldsValue({
+        infer: true,
+        messages: [{ role: "user", content: "" }],
+        metadata: [],
+      });
     }
   }, [open, form]);
 
@@ -36,32 +44,26 @@ export default function MemoryFormModal({ open, onClose }: Props) {
   });
 
   const onFinish = (values: {
-    messagesText: string;
+    messages?: Array<{ role: string; content: string }>;
     user_id?: string;
     agent_id?: string;
     run_id?: string;
-    metadataText?: string;
+    metadata?: Array<{ key: string; value: string }>;
     infer?: boolean;
   }) => {
-    // 每行一条,格式 "role|content" 或纯文本(默认 user)
-    const lines = values.messagesText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const messages = lines.map((line) => {
-      const idx = line.indexOf("|");
-      if (idx > 0) {
-        return { role: line.slice(0, idx).trim(), content: line.slice(idx + 1).trim() };
-      }
-      return { role: "user", content: line };
-    });
+    const messages = (values.messages ?? [])
+      .map((m) => ({ role: m.role || "user", content: (m.content ?? "").trim() }))
+      .filter((m) => m.content);
+    if (!messages.length) {
+      message.error("请至少输入一条消息内容");
+      return;
+    }
     let metadata: Record<string, unknown> | undefined;
-    if (values.metadataText?.trim()) {
-      try {
-        metadata = JSON.parse(values.metadataText);
-      } catch {
-        message.error("metadata 不是合法 JSON");
-        return;
+    const metaPairs = (values.metadata ?? []).filter((p) => p.key?.trim());
+    if (metaPairs.length) {
+      metadata = {};
+      for (const p of metaPairs) {
+        metadata[p.key.trim()] = p.value ?? "";
       }
     }
     mutation.mutate({
@@ -81,16 +83,9 @@ export default function MemoryFormModal({ open, onClose }: Props) {
       onCancel={onClose}
       onOk={() => form.submit()}
       confirmLoading={mutation.isPending}
-      width={640}
+      width={720}
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
-        <Form.Item
-          label="消息(每行一条,格式 role|content,省略 role 默认 user)"
-          name="messagesText"
-          rules={[{ required: true, message: "请输入消息" }]}
-        >
-          <TextArea rows={5} placeholder={"user|今天天气不错\nassistant|是的很适合出行"} />
-        </Form.Item>
         <Form.Item label="用户ID" name="user_id">
           <Input placeholder="用户 ID" />
         </Form.Item>
@@ -100,11 +95,75 @@ export default function MemoryFormModal({ open, onClose }: Props) {
         <Form.Item label="会话ID" name="run_id">
           <Input placeholder="会话 ID(可选)" />
         </Form.Item>
-        <Form.Item label="metadata(JSON,可选)" name="metadataText">
-          <TextArea rows={3} placeholder='{"key": "value"}' />
-        </Form.Item>
-        <Form.Item label="infer(是否 LLM 抽取,true=抽取 false=原文直存)" name="infer">
-          <InputNumber style={{ width: 120 }} />
+
+        <Divider orientation="left">消息(动态多栏)</Divider>
+        <Form.List name="messages">
+          {(fields, { add, remove }) => (
+            <>
+              {fields.map((field) => (
+                <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 8 }}>
+                  <Form.Item
+                    {...field}
+                    name={[field.name, "role"]}
+                    rules={[{ required: true, message: "选择 role" }]}
+                    style={{ marginBottom: 0, width: 120 }}
+                  >
+                    <Select options={ROLE_OPTIONS} placeholder="role" />
+                  </Form.Item>
+                  <Form.Item
+                    {...field}
+                    name={[field.name, "content"]}
+                    rules={[{ required: true, message: "输入内容" }]}
+                    style={{ marginBottom: 0, flex: 1, minWidth: 360 }}
+                  >
+                    <Input.TextArea rows={1} placeholder="消息内容" autoSize={{ minRows: 1, maxRows: 4 }} />
+                  </Form.Item>
+                  {fields.length > 1 && (
+                    <MinusCircleOutlined onClick={() => remove(field.name)} />
+                  )}
+                </Space>
+              ))}
+              <Button type="dashed" onClick={() => add({ role: "user", content: "" })} icon={<PlusOutlined />} block>
+                追加一条消息
+              </Button>
+            </>
+          )}
+        </Form.List>
+
+        <Divider orientation="left">metadata(动态多栏,可选)</Divider>
+        <Form.List name="metadata">
+          {(fields, { add, remove }) => (
+            <>
+              {fields.map((field) => (
+                <Space key={field.key} align="baseline" style={{ display: "flex", marginBottom: 8 }}>
+                  <Form.Item
+                    {...field}
+                    name={[field.name, "key"]}
+                    rules={[{ required: true, message: "输入 key" }]}
+                    style={{ marginBottom: 0, width: 200 }}
+                  >
+                    <Input placeholder="key" />
+                  </Form.Item>
+                  <Form.Item
+                    {...field}
+                    name={[field.name, "value"]}
+                    style={{ marginBottom: 0, flex: 1, minWidth: 280 }}
+                  >
+                    <Input placeholder="value" />
+                  </Form.Item>
+                  <MinusCircleOutlined onClick={() => remove(field.name)} />
+                </Space>
+              ))}
+              <Button type="dashed" onClick={() => add({ key: "", value: "" })} icon={<PlusOutlined />} block>
+                追加一项 metadata
+              </Button>
+            </>
+          )}
+        </Form.List>
+
+        <Divider orientation="left">抽取设置</Divider>
+        <Form.Item label="infer(是否 LLM 抽取)" name="infer" valuePropName="checked">
+          <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
         </Form.Item>
       </Form>
     </Modal>
