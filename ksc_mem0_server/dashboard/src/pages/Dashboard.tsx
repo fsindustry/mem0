@@ -1,4 +1,20 @@
-import { Card, Descriptions, Alert, Typography, Tag, Statistic, Table, Space } from "antd";
+import {
+  Card,
+  Descriptions,
+  Alert,
+  Typography,
+  Tag,
+  Statistic,
+  Table,
+  Row,
+  Col,
+} from "antd";
+import {
+  DatabaseOutlined,
+  TeamOutlined,
+  AppstoreOutlined,
+  HeartOutlined,
+} from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
 import { getHealth } from "@/api/health";
@@ -44,30 +60,55 @@ export default function Dashboard() {
         />
       )}
 
-      <Space size={16} style={{ width: "100%", marginBottom: 16 }}>
-        <Card style={{ flex: 1 }}>
-          <Statistic title="记忆总数" value={stats?.total_memories ?? "-"} loading={statsLoading} />
-        </Card>
-        <Card style={{ flex: 1 }}>
-          <Statistic title="用户总数" value={stats?.total_users ?? "-"} loading={statsLoading} />
-        </Card>
-        <Card style={{ flex: 1 }}>
-          <Statistic
-            title="当前产品"
-            value={currentProductId ?? "未选择"}
-            loading={isLoading}
-          />
-        </Card>
-        <Card style={{ flex: 1 }}>
-          <Statistic
-            title="健康状态"
-            value={data?.status ?? (isError ? "不可达" : "-")}
-            valueStyle={{ color: isError ? "#cf1322" : "#3f8600" }}
-          />
-        </Card>
-      </Space>
+      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+        <Col xs={24} sm={12} lg={6}>
+          <Card className="card-wrap">
+            <Statistic
+              title="记忆总数"
+              value={stats?.total_memories ?? "-"}
+              loading={statsLoading}
+              prefix={<DatabaseOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Card className="card-wrap">
+            <Statistic
+              title="用户总数"
+              value={stats?.total_users ?? "-"}
+              loading={statsLoading}
+              prefix={<TeamOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Card className="card-wrap">
+            <Statistic
+              title="当前产品"
+              value={currentProductId ?? "未选择"}
+              loading={isLoading}
+              prefix={<AppstoreOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Card className="card-wrap">
+            <Statistic
+              title="健康状态"
+              value={data?.status ?? (isError ? "不可达" : "-")}
+              prefix={<HeartOutlined />}
+              valueStyle={{ color: isError ? "#cf1322" : "#3f8600" }}
+            />
+          </Card>
+        </Col>
+      </Row>
 
-      <Card title="服务状态" loading={isLoading} style={{ marginBottom: 16 }}>
+      <Card
+        className="card-wrap"
+        title="服务状态"
+        loading={isLoading}
+        style={{ marginBottom: 16 }}
+      >
         {isError ? (
           <Tag color="error">不可达</Tag>
         ) : (
@@ -89,7 +130,7 @@ export default function Dashboard() {
       </Card>
 
       {currentProductId && (
-        <Card title="用户记忆统计">
+        <Card className="card-wrap" title="用户记忆统计">
           <Table<StatsUser>
             rowKey="user_id"
             columns={userColumns}

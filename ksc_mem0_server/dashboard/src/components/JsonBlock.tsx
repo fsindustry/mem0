@@ -1,4 +1,4 @@
-import { Collapse, Typography } from "antd";
+import { Collapse, Typography, theme } from "antd";
 import type { ReactNode } from "react";
 
 const { Text } = Typography;
@@ -17,6 +17,7 @@ export default function JsonBlock({
   label = "详情",
   defaultOpen = false,
 }: JsonBlockProps) {
+  const { token } = theme.useToken();
   let text: string;
   if (typeof value === "string") {
     try {
@@ -29,7 +30,17 @@ export default function JsonBlock({
   }
 
   const panel: ReactNode = (
-    <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+    <pre
+      style={{
+        margin: 0,
+        fontSize: 12,
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-all",
+        background: token.colorFillTertiary,
+        padding: 12,
+        borderRadius: 6,
+      }}
+    >
       {text}
     </pre>
   );

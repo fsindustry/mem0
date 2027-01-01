@@ -1,4 +1,4 @@
-import { Typography, Space } from "antd";
+import { Card, Typography, Space } from "antd";
 import type { ReactNode } from "react";
 
 const { Title } = Typography;
@@ -9,7 +9,7 @@ interface PageContainerProps {
   children: ReactNode;
 }
 
-/** 统一页头:Title + 右侧操作区。 */
+/** 统一页头 + 卡片化内容包裹:Title + 右侧操作区,内容区 Card 阴影。 */
 export default function PageContainer({ title, extra, children }: PageContainerProps) {
   return (
     <div>
@@ -26,7 +26,9 @@ export default function PageContainer({ title, extra, children }: PageContainerP
         </Title>
         {extra && <Space>{extra}</Space>}
       </div>
-      {children}
+      <Card className="card-wrap" styles={{ body: { padding: 16 } }}>
+        {children}
+      </Card>
     </div>
   );
 }

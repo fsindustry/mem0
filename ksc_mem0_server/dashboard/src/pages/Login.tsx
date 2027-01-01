@@ -45,10 +45,14 @@ export default function Login() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "#f0f2f5",
+        background:
+          "radial-gradient(circle at 30% 20%, #1a2a3a 0%, #0f1419 60%)",
       }}
     >
-      <Card style={{ width: 400 }}>
+      <Card
+        className="card-wrap"
+        style={{ width: 400, boxShadow: "0 8px 24px rgba(0,0,0,0.45)" }}
+      >
         <Title level={3} style={{ textAlign: "center", marginBottom: 24 }}>
           ksc-mem0 管理界面
         </Title>
