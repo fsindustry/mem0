@@ -25,10 +25,10 @@ def _pgvector_user_stats(pool, table: str) -> List[Dict[str, Any]]:
     from psycopg import sql
 
     query = sql.SQL(
-        "SELECT metadata->>'user_id' AS uid, count(*) AS cnt, "
-        "min(metadata->>'created_at') AS first_at, max(metadata->>'updated_at') AS last_at "
-        "FROM {table} WHERE metadata->>'user_id' IS NOT NULL AND metadata->>'user_id' != '' "
-        "GROUP BY metadata->>'user_id'"
+        "SELECT payload->>'user_id' AS uid, count(*) AS cnt, "
+        "min(payload->>'created_at') AS first_at, max(payload->>'updated_at') AS last_at "
+        "FROM {table} WHERE payload->>'user_id' IS NOT NULL AND payload->>'user_id' != '' "
+        "GROUP BY payload->>'user_id'"
     ).format(table=sql.Identifier(table))
     with pool.connection() as conn:
         with conn.cursor() as cur:
@@ -48,31 +48,32 @@ def _all_user_stats(pool) -> Dict[str, List[Dict[str, Any]]]:
     """
     from psycopg import sql
 
-    def _branch(src, table):
+    def _branch(src, table, json_col):
         return sql.SQL(
-            "SELECT {src} AS src, metadata->>'user_id' AS uid, count(*) AS cnt, "
-            "min(metadata->>'created_at') AS first_at, max(metadata->>'updated_at') AS last_at "
-            "FROM {table} WHERE metadata->>'user_id' IS NOT NULL AND metadata->>'user_id' != '' "
-            "GROUP BY metadata->>'user_id'"
-        ).format(src=sql.Literal(src), table=sql.Identifier(table))
+            "SELECT {src} AS src, {col}->>'user_id' AS uid, count(*) AS cnt, "
+            "min({col}->>'created_at') AS first_at, max({col}->>'updated_at') AS last_at "
+            "FROM {table} WHERE {col}->>'user_id' IS NOT NULL AND {col}->>'user_id' != '' "
+            "GROUP BY {col}->>'user_id'"
+        ).format(src=sql.Literal(src), col=sql.Identifier(json_col), table=sql.Identifier(table))
 
     from ..config import get_settings
 
     s = get_settings()
-    # 仅查实际存在的 collection 表(facts collection 在首次 add 时才建)
+    # 仅查实际存在的 collection 表(facts collection 在首次 add 时才建)。
+    # fact 表(mem0)的 JSONB 列名是 payload;profile/summary 表的 JSONB 列名是 metadata。
     candidates = [
-        ("fact", s.collection_facts),
-        ("profile", s.collection_profile),
-        ("summary", s.collection_summary),
+        ("fact", s.collection_facts, "payload"),
+        ("profile", s.collection_profile, "metadata"),
+        ("summary", s.collection_summary, "metadata"),
     ]
     result = {"fact": [], "profile": [], "summary": []}
     with pool.connection() as conn:
         with conn.cursor() as cur:
             existing = []
-            for src, table in candidates:
+            for src, table, json_col in candidates:
                 cur.execute("SELECT to_regclass(%s)", (f"public.{table}",))
                 if cur.fetchone()[0] is not None:
-                    existing.append(_branch(src, table))
+                    existing.append(_branch(src, table, json_col))
             if not existing:
                 return result
             query = sql.SQL(" UNION ALL ").join(existing)
