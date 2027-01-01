@@ -18,6 +18,7 @@ const ROLE_OPTIONS = [
 /** 新增记忆 Modal:messages 动态多栏(role+content)+ metadata 动态多栏(key+value)+ infer 开关。 */
 export default function MemoryFormModal({ open, onClose }: Props) {
   const [form] = Form.useForm();
+  const inferValue = Form.useWatch("infer", form);
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const currentProductId = useAuthStore((s) => s.currentProductId);
@@ -179,26 +180,24 @@ export default function MemoryFormModal({ open, onClose }: Props) {
         <Divider orientation="left" style={{ marginTop: 16, borderColor: "#1677ff", color: "#1677ff" }}>
           抽取设置
         </Divider>
-        <Form.Item name="infer" valuePropName="checked" style={{ marginBottom: 0 }}>
+        <div style={{ marginBottom: 0 }}>
           <Space>
             <span>LLM抽取</span>
-            <Switch checkedChildren="开" unCheckedChildren="关" />
+            <Form.Item name="infer" valuePropName="checked" noStyle style={{ marginBottom: 0 }}>
+              <Switch checkedChildren="开" unCheckedChildren="关" />
+            </Form.Item>
           </Space>
-        </Form.Item>
-        <Form.Item noStyle shouldUpdate={(prev, cur) => prev.infer !== cur.infer}>
-          {({ getFieldValue }) =>
-            getFieldValue("infer") !== false ? (
-              <Form.Item
-                label="自定义提示词(可选,留空沿用全局策略)"
-                name="prompt"
-                style={{ marginTop: 16, marginBottom: 0 }}
-                tooltip="对应 add 接口的 prompt 参数,单次提取时覆盖全局事实策略"
-              >
-                <Input.TextArea rows={3} placeholder="输入自定义提取提示词,留空则使用全局策略" />
-              </Form.Item>
-            ) : null
-          }
-        </Form.Item>
+        </div>
+        {inferValue !== false && (
+          <Form.Item
+            label="自定义提示词(可选,留空沿用全局策略)"
+            name="prompt"
+            style={{ marginTop: 16, marginBottom: 0 }}
+            tooltip="对应 add 接口的 prompt 参数,单次提取时覆盖全局事实策略"
+          >
+            <Input.TextArea rows={3} placeholder="输入自定义提取提示词,留空则使用全局策略" />
+          </Form.Item>
+        )}
       </Form>
     </Modal>
   );
