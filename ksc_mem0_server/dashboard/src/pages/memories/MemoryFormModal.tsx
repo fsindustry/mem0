@@ -50,6 +50,7 @@ export default function MemoryFormModal({ open, onClose }: Props) {
     run_id?: string;
     metadata?: Array<{ key: string; value: string }>;
     infer?: boolean;
+    prompt?: string;
   }) => {
     const messages = (values.messages ?? [])
       .map((m) => ({ role: m.role || "user", content: (m.content ?? "").trim() }))
@@ -73,6 +74,8 @@ export default function MemoryFormModal({ open, onClose }: Props) {
       run_id: values.run_id,
       metadata,
       infer: values.infer ?? true,
+      // 仅 infer=true 时使用自定义提示词,空则沿用全局策略(后端 req.prompt or custom_instructions or get_fact_prompt)
+      prompt: values.infer !== false && values.prompt?.trim() ? values.prompt.trim() : undefined,
     });
   };
 
@@ -181,6 +184,20 @@ export default function MemoryFormModal({ open, onClose }: Props) {
             <span>infer(是否 LLM 抽取)</span>
             <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
           </Space>
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate={(prev, cur) => prev.infer !== cur.infer}>
+          {({ getFieldValue }) =>
+            getFieldValue("infer") !== false ? (
+              <Form.Item
+                label="自定义提示词(可选,留空沿用全局策略)"
+                name="prompt"
+                style={{ marginTop: 16, marginBottom: 0 }}
+                tooltip="对应 add 接口的 prompt 参数,单次提取时覆盖全局事实策略"
+              >
+                <Input.TextArea rows={3} placeholder="输入自定义提取提示词,留空则使用全局策略" />
+              </Form.Item>
+            ) : null
+          }
         </Form.Item>
       </Form>
     </Modal>
