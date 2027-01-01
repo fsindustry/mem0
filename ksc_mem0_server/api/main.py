@@ -15,6 +15,7 @@ from .metrics import router as metrics_router
 from .stats import router as stats_router
 from .token_metrics import router as token_metrics_router
 from .sessions import router as sessions_router
+from .config import router as config_router
 
 api_router = APIRouter()
 api_router.include_router(memories_router)
@@ -30,5 +31,6 @@ api_router.include_router(token_metrics_router)
 api_router.include_router(metrics_router)
 api_router.include_router(stats_router)
 api_router.include_router(sessions_router)
+api_router.include_router(config_router)
 
 __all__ = ["api_router"]

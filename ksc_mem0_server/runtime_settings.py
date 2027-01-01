@@ -49,7 +49,7 @@ class ConfigEntry:
 
 
 def validate_value(value, default):
-    if type(default) not in (bool, int, str) or type(value) is not type(default):
+    if type(default) not in (bool, int, float, str) or type(value) is not type(default):
         raise InvalidConfig("Invalid configuration value")
 
 
@@ -154,10 +154,11 @@ class ProductConfigCache:
     _loader 锁防 reload 重入。对外 get/invalidate/reload/update/start/stop。
     """
 
-    def __init__(self, store, defaults, *, interval=30):
+    def __init__(self, store, defaults, *, interval=30, on_change=None):
         if not 0 < interval < float("inf"):
             raise ValueError("Configuration reload interval must be positive and finite")
         self.store, self.defaults, self.interval = store, dict(defaults), interval
+        self._on_change = on_change  # Callable[[dict[str, ConfigEntry]], None] | None
         for value in defaults.values():
             validate_value(value, value)
         self._loader, self._publication = threading.Lock(), threading.Lock()
@@ -191,6 +192,7 @@ class ProductConfigCache:
             self._wake.set()
 
     def _publish(self, rows, api_key=None):
+        changed = {}
         with self._publication:
             result = {}
             for key, entry in rows.items():
@@ -201,7 +203,15 @@ class ProductConfigCache:
                     result[key] = previous
                 else:
                     result[key] = replace(entry, source="api" if api_key == key else "database")
+                    # 本进程 PUT(api_key==key)已 setattr,不重复触发;仅 reload 发现的远端变更进 changed
+                    if api_key != key:
+                        changed[key] = result[key]
             self._snapshot, self._valid = MappingProxyType(result), True
+        if self._on_change and changed:
+            try:
+                self._on_change(changed)
+            except Exception:
+                logger.warning("on_change callback failed", exc_info=True)
 
     def reload(self):
         with self.loading():

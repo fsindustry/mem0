@@ -1,12 +1,11 @@
 import { useState } from "react";
+import type { MenuProps } from "antd";
 import {
   AppstoreOutlined,
   MessageOutlined,
   SettingOutlined,
   ShareAltOutlined,
-  BarChartOutlined,
-  ProfileOutlined,
-  LineChartOutlined,
+  SafetyOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   LogoutOutlined,
@@ -18,21 +17,87 @@ import { useAuthStore } from "@/stores/auth";
 
 const { Header, Sider, Content } = Layout;
 
-// 7 个一级菜单(P0 占位),路由统一 /page/* 前缀避开后端根级 API。
-const menuItems = [
-  { key: "/page/memories", icon: <AppstoreOutlined />, label: "记忆管理" },
-  { key: "/page/sessions", icon: <MessageOutlined />, label: "会话回溯" },
-  { key: "/page/strategies", icon: <SettingOutlined />, label: "策略配置" },
-  { key: "/page/profile", icon: <ProfileOutlined />, label: "画像与摘要" },
-  { key: "/page/shared", icon: <ShareAltOutlined />, label: "共享空间" },
-  { key: "/page/monitor", icon: <BarChartOutlined />, label: "用量监控" },
-  { key: "/page/settings", icon: <LineChartOutlined />, label: "系统设置" },
+type MenuItem = Required<MenuProps>["items"][number];
+
+// 5 分组菜单(每组含子项),路由统一 /page/* 前缀避开后端根级 API。
+const menuItems: MenuItem[] = [
+  {
+    key: "memories",
+    icon: <AppstoreOutlined />,
+    label: "记忆管理",
+    children: [
+      { key: "/page/memories/list", label: "记忆列表" },
+      { key: "/page/memories/search", label: "记忆检索" },
+      { key: "/page/memories/profile", label: "用户画像" },
+      { key: "/page/memories/strategies", label: "提取策略" },
+    ],
+  },
+  {
+    key: "sessions",
+    icon: <MessageOutlined />,
+    label: "会话管理",
+    children: [
+      { key: "/page/sessions", label: "会话列表" },
+      { key: "/page/sessions/summary", label: "会话摘要" },
+    ],
+  },
+  {
+    key: "shared",
+    icon: <ShareAltOutlined />,
+    label: "共享记忆",
+    children: [
+      { key: "/page/shared/spaces", label: "共享空间管理" },
+      { key: "/page/shared/memories", label: "共享记忆列表" },
+      { key: "/page/shared/search", label: "共享记忆检索" },
+      { key: "/page/shared/rules", label: "共享规则管理" },
+    ],
+  },
+  {
+    key: "sensitive",
+    icon: <SafetyOutlined />,
+    label: "安全管理",
+    children: [
+      { key: "/page/sensitive/records", label: "敏感词过滤记录" },
+      { key: "/page/sensitive/rules", label: "敏感词规则设置" },
+    ],
+  },
+  {
+    key: "settings",
+    icon: <SettingOutlined />,
+    label: "系统设置",
+    children: [
+      { key: "/page/settings/products", label: "产品管理" },
+      { key: "/page/settings/extraction", label: "抽取补偿" },
+      { key: "/page/settings/health", label: "健康状态" },
+      { key: "/page/settings/monitor", label: "用量监控" },
+      { key: "/page/settings/params", label: "参数组" },
+    ],
+  },
 ];
 
-// 路径 → 面包屑 label 映射
-const labelMap: Record<string, string> = Object.fromEntries(
-  menuItems.map((m) => [m.key, m.label]),
-);
+// 路径 → 面包屑 label 映射(展平所有子项)
+const labelMap: Record<string, string> = {};
+const groupLabel: Record<string, string> = {};
+menuItems.forEach((g) => {
+  if (g && "children" in g && g.children && "label" in g) {
+    groupLabel[g.key as string] = g.label as string;
+    g.children.forEach((c) => {
+      if (c && "key" in c && "label" in c) labelMap[c.key as string] = c.label as string;
+    });
+  }
+});
+
+// 路径 → 所属分组 key
+function groupOf(pathname: string): string {
+  for (const g of menuItems) {
+    if (g && "children" in g && g.children && "key" in g) {
+      if (g.children.some((c) => c && "key" in c && c.key === pathname)) {
+        return g.key as string;
+      }
+    }
+  }
+  return "";
+}
 
 export default function MainLayout() {
   const navigate = useNavigate();
@@ -43,12 +108,13 @@ export default function MainLayout() {
 
   const [collapsed, setCollapsed] = useState(false);
 
-  // 当前选中的菜单:取路径前缀匹配,首页 / 无高亮。
-  const selectedKey = location.pathname === "/" ? "" : location.pathname;
-
-  // 面包屑:首页显示"概览",子页显示对应菜单名
   const isHome = location.pathname === "/";
-  const breadcrumbLabel = isHome ? "概览" : labelMap[location.pathname] ?? "";
+  const selectedKey = isHome ? "" : location.pathname;
+  const openGroup = groupOf(location.pathname);
+
+  // 面包屑:首页"概览",子页"分组 / 子项"
+  const subLabel = isHome ? "" : labelMap[location.pathname] ?? "";
+  const gLabel = isHome ? "" : groupLabel[openGroup] ?? "";
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -79,6 +145,8 @@ export default function MainLayout() {
           theme="dark"
           mode="inline"
           selectedKeys={selectedKey ? [selectedKey] : []}
+          defaultOpenKeys={openGroup ? [openGroup] : []}
+          openKeys={collapsed ? [] : openGroup ? [openGroup] : undefined}
           items={menuItems}
           onClick={({ key }) => navigate(key)}
         />
@@ -104,7 +172,15 @@ export default function MainLayout() {
             style={{ fontSize: 16, width: 40, height: 40 }}
           />
           <Breadcrumb
-            items={[{ title: "ksc-mem0" }, { title: breadcrumbLabel || "概览" }]}
+            items={
+              isHome
+                ? [{ title: "ksc-mem0" }, { title: "概览" }]
+                : [
+                    { title: "ksc-mem0" },
+                    { title: gLabel },
+                    { title: subLabel },
+                  ]
+            }
             style={{ flex: 1 }}
           />
           <Space size={12}>

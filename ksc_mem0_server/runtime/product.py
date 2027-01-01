@@ -103,6 +103,8 @@ class ProductRuntime:
             self.pool, product_id, self.strategy_store, self.profile_task_store
         )
         self.facts = self._build_facts()
+        # 系统参数热修改 cache:建表 + 种默认 + apply overrides + 启动后台 reload
+        self._init_params_cache()
         self._build_profile_runtime()
         self._build_summary_runtime()
         self._build_digests_runtime()
@@ -403,6 +405,36 @@ class ProductRuntime:
             strategy_store=self.strategy_store,
         )
 
+    def _init_params_cache(self) -> None:
+        """初始化系统参数热修改 cache:建表 + 种默认 + apply overrides + 启动后台 reload。
+
+        必须在 _build_facts 之后调用(setattr 到 facts.config)。与 sensitive settings
+        共用 mem0_config 表但 key 集合不重叠,互不干扰。
+        """
+        from .params import PARAM_DEFAULTS, apply_overrides
+        from ..runtime_settings import ProductConfigCache, ProductConfigStore
+
+        store = ProductConfigStore(self.pool, self.product_id)
+        self.params_cache = ProductConfigCache(
+            store, PARAM_DEFAULTS, interval=30, on_change=self._on_params_changed
+        )
+        self.params_cache.initialize()
+        # 后台 30s reload:其他 worker PUT 后本进程自动同步(on_change 回调 setattr)
+        self.params_cache.start()
+        # 从持久化 override 恢复到 facts.config(重启不丢)
+        apply_overrides(self.facts.config, self.params_cache)
+
+    def _on_params_changed(self, changed: dict) -> None:
+        """cache reload 检测到远端变更时,setattr 到 facts.config 同步本进程。"""
+        from .params import PARAM_BY_KEY
+
+        for key, entry in changed.items():
+            if PARAM_BY_KEY.get(key) is not None:
+                try:
+                    setattr(self.facts.config, key, entry.value)
+                except Exception:
+                    logger.warning("params reload setattr failed: %s=%r", key, entry.value)
+
     def close(self) -> None:
         try:
             if self.monitor_token_collector is not None:
@@ -451,6 +483,12 @@ class ProductRuntime:
                     rt.lease_renewer.join(2)
             except Exception:
                 logger.exception("%s lease renewer stop failed: %s", rt_name, self.product_id)
+        try:
+            if getattr(self, "params_cache", None) is not None:
+                self.params_cache.stop()
+                self.params_cache.join(2)
+        except Exception:
+            logger.exception("params_cache stop failed: %s", self.product_id)
         try:
             if self.facts:
                 self.facts.close()

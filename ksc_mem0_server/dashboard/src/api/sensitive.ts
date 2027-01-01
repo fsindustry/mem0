@@ -30,6 +30,11 @@ export async function listSensitiveRules(): Promise<{
   return resp.data;
 }
 
+export async function getSensitiveRule(id: string): Promise<unknown> {
+  const resp = await client.get(`/v1/sensitive/rules/${id}/`);
+  return resp.data;
+}
+
 export async function updateSensitiveRules(
   body: Array<{ rule_id: string; status: number }>,
 ): Promise<unknown> {
