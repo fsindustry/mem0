@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Modal, Form, Input, Select, Switch, Button, App, Divider } from "antd";
+import { Modal, Form, Input, Select, Switch, Button, Space, App, Divider, Row, Col } from "antd";
 import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { addMemory, type AddRequest } from "@/api/memories";
@@ -86,15 +86,23 @@ export default function MemoryFormModal({ open, onClose }: Props) {
       width={720}
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
-        <Form.Item label="用户ID" name="user_id">
-          <Input placeholder="用户 ID" style={{ width: 240 }} />
-        </Form.Item>
-        <Form.Item label="Agent ID" name="agent_id">
-          <Input placeholder="Agent ID(可选)" style={{ width: 240 }} />
-        </Form.Item>
-        <Form.Item label="会话ID" name="run_id">
-          <Input placeholder="会话 ID(可选)" style={{ width: 240 }} />
-        </Form.Item>
+        <Row gutter={16}>
+          <Col xs={24} sm={8}>
+            <Form.Item label="用户ID" name="user_id">
+              <Input placeholder="用户 ID" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={8}>
+            <Form.Item label="Agent ID" name="agent_id">
+              <Input placeholder="Agent ID(可选)" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={8}>
+            <Form.Item label="会话ID" name="run_id">
+              <Input placeholder="会话 ID(可选)" />
+            </Form.Item>
+          </Col>
+        </Row>
 
         <Divider orientation="left" style={{ marginTop: 8, borderColor: "#1677ff", color: "#1677ff" }}>
           消息(动态多栏)
@@ -168,8 +176,11 @@ export default function MemoryFormModal({ open, onClose }: Props) {
         <Divider orientation="left" style={{ marginTop: 16, borderColor: "#1677ff", color: "#1677ff" }}>
           抽取设置
         </Divider>
-        <Form.Item label="infer(是否 LLM 抽取)" name="infer" valuePropName="checked" style={{ marginBottom: 0 }}>
-          <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
+        <Form.Item name="infer" valuePropName="checked" style={{ marginBottom: 0 }}>
+          <Space>
+            <span>infer(是否 LLM 抽取)</span>
+            <Switch checkedChildren="true(抽取)" unCheckedChildren="false(原文直存)" />
+          </Space>
         </Form.Item>
       </Form>
     </Modal>
