@@ -241,12 +241,16 @@ function ProfileListTab() {
   const currentProductId = useAuthStore((s) => s.currentProductId);
   const queryClient = useQueryClient();
   const [detailUser, setDetailUser] = useState<string | null>(null);
+  const [filterUserId, setFilterUserId] = useState("");
 
   const { data, isFetching } = useQuery({
     queryKey: [currentProductId, "profile-users"],
     queryFn: listProfileUsers,
     enabled: !!currentProductId,
   });
+  const filtered = (data?.results ?? []).filter((u) =>
+    !filterUserId.trim() || u.user_id.toLowerCase().includes(filterUserId.trim().toLowerCase()),
+  );
 
   const columns: ColumnsType<ProfileUserItem> = [
     { title: "用户ID", dataIndex: "user_id", width: 200 },
@@ -263,10 +267,17 @@ function ProfileListTab() {
   return (
     <>
       {!currentProductId && <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />}
+      <Input
+        placeholder="按用户ID查找"
+        value={filterUserId}
+        onChange={(e) => setFilterUserId(e.target.value)}
+        allowClear
+        style={{ width: 260, marginBottom: 16 }}
+      />
       <Table<ProfileUserItem>
         rowKey="user_id"
         columns={columns}
-        dataSource={data?.results ?? []}
+        dataSource={filtered}
         loading={isFetching}
         pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个用户` }}
         size="middle"
@@ -422,11 +433,18 @@ function SummaryListTab() {
   const currentProductId = useAuthStore((s) => s.currentProductId);
   const queryClient = useQueryClient();
   const [detailSession, setDetailSession] = useState<SummarySessionItem | null>(null);
+  const [filterUserId, setFilterUserId] = useState("");
+  const [filterRunId, setFilterRunId] = useState("");
 
   const { data, isFetching } = useQuery({
     queryKey: [currentProductId, "summary-sessions"],
     queryFn: listSummarySessions,
     enabled: !!currentProductId,
+  });
+  const filtered = (data?.results ?? []).filter((s) => {
+    const uid = filterUserId.trim().toLowerCase();
+    const rid = filterRunId.trim().toLowerCase();
+    return (!uid || s.user_id.toLowerCase().includes(uid)) && (!rid || s.run_id.toLowerCase().includes(rid));
   });
 
   const columns: ColumnsType<SummarySessionItem> = [
@@ -446,10 +464,26 @@ function SummaryListTab() {
     <>
       {!currentProductId && <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />
       }
+      <Space style={{ marginBottom: 16 }}>
+        <Input
+          placeholder="按用户ID查找"
+          value={filterUserId}
+          onChange={(e) => setFilterUserId(e.target.value)}
+          allowClear
+          style={{ width: 220 }}
+        />
+        <Input
+          placeholder="按会话ID查找"
+          value={filterRunId}
+          onChange={(e) => setFilterRunId(e.target.value)}
+          allowClear
+          style={{ width: 220 }}
+        />
+      </Space>
       <Table<SummarySessionItem>
         rowKey={(r) => `${r.user_id}|${r.run_id}`}
         columns={columns}
-        dataSource={data?.results ?? []}
+        dataSource={filtered}
         loading={isFetching}
         pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 个会话` }}
         size="middle"
