@@ -29,7 +29,7 @@ const menuItems: MenuItem[] = [
       { key: "/page/memories/list", label: "记忆列表" },
       { key: "/page/memories/search", label: "记忆检索" },
       { key: "/page/memories/strategies", label: "提取策略" },
-      { key: "/page/memories/digests", label: "摘要盒 Digests" },
+      { key: "/page/memories/digests", label: "场景摘要" },
     ],
   },
   {

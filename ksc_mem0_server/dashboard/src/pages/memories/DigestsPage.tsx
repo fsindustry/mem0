@@ -41,7 +41,7 @@ export default function DigestsPage() {
   const [ownerId, setOwnerId] = useState("");
 
   return (
-    <PageContainer title="摘要盒 Digests">
+    <PageContainer title="场景摘要">
       {!currentProductId && (
         <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />
       )}
