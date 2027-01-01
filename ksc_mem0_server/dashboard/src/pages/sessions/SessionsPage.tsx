@@ -19,8 +19,8 @@ export default function SessionsPage() {
 
   const columns: ColumnsType<SessionItem> = [
     { title: "id", dataIndex: "id", width: 200, ellipsis: true },
-    { title: "user_id", dataIndex: "user_id", width: 140 },
-    { title: "run_id", dataIndex: "run_id", width: 140 },
+    { title: "用户ID", dataIndex: "user_id", width: 140 },
+    { title: "会话ID", dataIndex: "run_id", width: 140 },
     {
       title: "content(摘要)",
       dataIndex: "content",
@@ -54,10 +54,10 @@ export default function SessionsPage() {
           setFilters({ user_id: v.user_id, run_id: v.run_id, text: v.text })
         }
       >
-        <Form.Item name="user_id" label="user_id">
+        <Form.Item name="user_id" label="用户ID">
           <Input allowClear />
         </Form.Item>
-        <Form.Item name="run_id" label="run_id">
+        <Form.Item name="run_id" label="会话ID">
           <Input allowClear />
         </Form.Item>
         <Form.Item name="text" label="正文">

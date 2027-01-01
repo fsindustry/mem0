@@ -91,14 +91,14 @@ export default function MemoryFormModal({ open, onClose }: Props) {
         >
           <TextArea rows={5} placeholder={"user|今天天气不错\nassistant|是的很适合出行"} />
         </Form.Item>
-        <Form.Item label="user_id" name="user_id">
+        <Form.Item label="用户ID" name="user_id">
           <Input placeholder="用户 ID" />
         </Form.Item>
-        <Form.Item label="agent_id" name="agent_id">
+        <Form.Item label="Agent ID" name="agent_id">
           <Input placeholder="Agent ID(可选)" />
         </Form.Item>
-        <Form.Item label="run_id" name="run_id">
-          <Input placeholder="Run ID(可选)" />
+        <Form.Item label="会话ID" name="run_id">
+          <Input placeholder="会话 ID(可选)" />
         </Form.Item>
         <Form.Item label="metadata(JSON,可选)" name="metadataText">
           <TextArea rows={3} placeholder='{"key": "value"}' />

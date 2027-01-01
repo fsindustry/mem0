@@ -13,6 +13,9 @@ export interface MemoryItem {
   role?: string;
   attributed_to?: string;
   expiration_date?: string;
+  strategy_id?: string;
+  strategy_type?: string;
+  strategy_name?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -55,6 +58,8 @@ export interface ListMemoriesParams {
   top_k?: number;
   page?: number;
   page_size?: number;
+  start_time?: string;
+  end_time?: string;
 }
 
 // 根路径:memories 模块无 /v1 前缀

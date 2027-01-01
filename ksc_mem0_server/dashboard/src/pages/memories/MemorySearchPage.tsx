@@ -31,7 +31,7 @@ export default function MemorySearchPage() {
 
   const searchColumns: ColumnsType<SearchMemoryItem> = [
     { title: "memory", dataIndex: "memory", ellipsis: true, width: 320 },
-    { title: "user_id", dataIndex: "user_id", width: 140 },
+    { title: "用户ID", dataIndex: "user_id", width: 140 },
     { title: "score", dataIndex: "score", width: 100, render: (s: number) => <Tag color="blue">{s?.toFixed(4)}</Tag> },
     {
       title: "操作",
@@ -53,9 +53,9 @@ export default function MemorySearchPage() {
         <Alert type="info" showIcon message="请先在顶部选择产品" style={{ marginBottom: 16 }} />
       )}
       <Form form={filterForm} layout="inline" style={{ marginBottom: 16 }} onFinish={applyFilters}>
-        <Form.Item name="user_id" label="user_id"><Input allowClear /></Form.Item>
-        <Form.Item name="agent_id" label="agent_id"><Input allowClear /></Form.Item>
-        <Form.Item name="run_id" label="run_id"><Input allowClear /></Form.Item>
+        <Form.Item name="user_id" label="用户ID"><Input allowClear /></Form.Item>
+        <Form.Item name="agent_id" label="Agent ID"><Input allowClear /></Form.Item>
+        <Form.Item name="run_id" label="会话ID"><Input allowClear /></Form.Item>
         <Form.Item><Button htmlType="submit">应用筛选</Button></Form.Item>
       </Form>
       <Space style={{ marginBottom: 16 }}>

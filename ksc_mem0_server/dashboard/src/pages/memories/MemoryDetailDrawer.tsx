@@ -106,13 +106,13 @@ export default function MemoryDetailDrawer({ memoryId, onClose }: Props) {
                     <Descriptions.Item label="id">{data.id}</Descriptions.Item>
                     <Descriptions.Item label="memory">{data.memory}</Descriptions.Item>
                     {data.user_id && (
-                      <Descriptions.Item label="user_id">{data.user_id}</Descriptions.Item>
+                      <Descriptions.Item label="用户ID">{data.user_id}</Descriptions.Item>
                     )}
                     {data.agent_id && (
-                      <Descriptions.Item label="agent_id">{data.agent_id}</Descriptions.Item>
+                      <Descriptions.Item label="Agent ID">{data.agent_id}</Descriptions.Item>
                     )}
                     {data.run_id && (
-                      <Descriptions.Item label="run_id">{data.run_id}</Descriptions.Item>
+                      <Descriptions.Item label="会话ID">{data.run_id}</Descriptions.Item>
                     )}
                     {data.created_at && (
                       <Descriptions.Item label="created_at">{data.created_at}</Descriptions.Item>

@@ -84,8 +84,8 @@ export default function SummaryCrudPage() {
       )}
       <Alert type="info" showIcon message="摘要的编辑/删除复用通用 /memories/{id} 接口" style={{ marginBottom: 16 }} />
       <Space style={{ marginBottom: 16 }}>
-        <Input placeholder="user_id" value={userId} onChange={(e) => setUserId(e.target.value)} style={{ width: 220 }} />
-        <Input placeholder="run_id" value={runId} onChange={(e) => setRunId(e.target.value)} style={{ width: 220 }} />
+        <Input placeholder="用户ID" value={userId} onChange={(e) => setUserId(e.target.value)} style={{ width: 220 }} />
+        <Input placeholder="会话ID" value={runId} onChange={(e) => setRunId(e.target.value)} style={{ width: 220 }} />
       </Space>
       <Table<SummaryItem>
         rowKey="id"

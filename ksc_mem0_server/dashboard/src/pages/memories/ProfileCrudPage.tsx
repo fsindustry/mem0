@@ -95,7 +95,7 @@ export default function ProfileCrudPage() {
       )}
       <Alert type="info" showIcon message="画像的编辑/删除复用通用 /memories/{id} 接口" style={{ marginBottom: 16 }} />
       <Input
-        placeholder="输入 user_id"
+        placeholder="输入用户ID"
         value={userId}
         onChange={(e) => setUserId(e.target.value)}
         style={{ width: 320, marginBottom: 16 }}

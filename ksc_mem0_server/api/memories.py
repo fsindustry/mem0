@@ -133,9 +133,19 @@ def list_memories(
     top_k: int = Query(20),
     page: Optional[int] = Query(None, ge=1, description="1-based page number; enables DRF pagination when set"),
     page_size: Optional[int] = Query(None, ge=1, le=10000, description="Page size for paginated listing"),
+    start_time: Optional[str] = Query(None, description="开始时间(ISO,精确到秒),按 created_at 字符串范围筛选"),
+    end_time: Optional[str] = Query(None, description="结束时间(ISO,精确到秒),按 created_at 字符串范围筛选"),
 ):
     filters = _scope_filters(user_id, agent_id, run_id)
-    # 分页模式:单用户按 created_at 倒序分页(DRF 风格 count/next/previous/results)。
+    # 时间范围:created_at 是 ISO 字符串,字典序与时间序一致,用字符串范围操作符。
+    if start_time or end_time:
+        rng: dict = {}
+        if start_time:
+            rng["gte_str"] = start_time
+        if end_time:
+            rng["lte_str"] = end_time
+        filters["created_at"] = rng
+    # 分页模式:按 created_at 倒序分页(DRF 风格 count/next/previous/results)。
     # 对齐 v2.4 356a80ec:仅直接限定单个 user_id 等值时走倒序分页。
     if page is not None or page_size is not None:
         return _list_memories_paginated(runtime, filters, page or 1, page_size or top_k)
@@ -148,15 +158,17 @@ def _list_memories_paginated(runtime: ProductRuntime, filters: dict, page: int, 
 
     store = runtime.facts.vector_store
     offset = (page - 1) * page_size
-    # 单用户等值查询时按 created_at 倒序(episode 列表 newest-first);否则不强制排序。
+    # 单用户等值查询或带时间范围筛选时按 created_at 倒序(episode 列表 newest-first);否则不强制排序。
     single_user = isinstance(filters.get("user_id"), str) and filters["user_id"].strip() not in ("", "*")
-    order_by = "created_at" if single_user else None
+    has_time_range = isinstance(filters.get("created_at"), dict)
+    order_by = "created_at" if (single_user or has_time_range) else None
     raw = store.list(filters=filters, top_k=page_size, offset=offset, order_by=order_by)
     rows = raw[0] if raw and isinstance(raw[0], list) else (raw or [])
     total = store.count(filters=filters)
 
     promoted = ("user_id", "agent_id", "run_id", "actor_id", "role", "attributed_to", "expiration_date")
-    core = {"data", "hash", "created_at", "updated_at", "id", "text_lemmatized", "attributed_to", *promoted}
+    strategy_fields = ("strategy_id", "strategy_type", "strategy_name")
+    core = {"data", "hash", "created_at", "updated_at", "id", "text_lemmatized", "attributed_to", *promoted, *strategy_fields}
     results = []
     for mem in rows:
         payload = mem.payload or {}
@@ -170,6 +182,9 @@ def _list_memories_paginated(runtime: ProductRuntime, filters: dict, page: int, 
         for key in promoted:
             if key in payload:
                 item[key] = payload[key]
+        # 策略字段提升为顶层(列表展示用),未命中则补默认值。
+        for key in strategy_fields:
+            item[key] = payload.get(key, "")
         additional = {k: v for k, v in payload.items() if k not in core}
         if additional:
             item["metadata"] = additional

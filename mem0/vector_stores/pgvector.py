@@ -44,6 +44,11 @@ OPERATOR_SQL_MAP = {
     "nin": ("NOT (payload->>%s = ANY(%s))", False),
     "contains": ("payload->>%s LIKE %s", False),
     "icontains": ("payload->>%s ILIKE %s", False),
+    # 字符串字典序比较(用于 ISO 时间戳等字符串字段的范围筛选,非 numeric)。
+    "gte_str": ("payload->>%s >= %s", False),
+    "lte_str": ("payload->>%s <= %s", False),
+    "gt_str": ("payload->>%s > %s", False),
+    "lt_str": ("payload->>%s < %s", False),
 }
 
 
