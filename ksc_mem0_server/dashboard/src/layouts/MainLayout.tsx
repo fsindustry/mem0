@@ -30,6 +30,7 @@ const menuItems: MenuItem[] = [
       { key: "/page/memories/search", label: "记忆检索" },
       { key: "/page/memories/profile", label: "用户画像" },
       { key: "/page/memories/strategies", label: "提取策略" },
+      { key: "/page/memories/digests", label: "摘要盒 Digests" },
     ],
   },
   {

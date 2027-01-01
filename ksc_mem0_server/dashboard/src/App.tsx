@@ -6,6 +6,7 @@ import Dashboard from "@/pages/Dashboard";
 import MemoryListPage from "@/pages/memories/MemoryListPage";
 import MemorySearchPage from "@/pages/memories/MemorySearchPage";
 import ProfileCrudPage from "@/pages/memories/ProfileCrudPage";
+import DigestsPage from "@/pages/memories/DigestsPage";
 import StrategiesPage from "@/pages/strategies/StrategiesPage";
 import SessionsPage from "@/pages/sessions/SessionsPage";
 import SummaryCrudPage from "@/pages/sessions/SummaryCrudPage";
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="/page/memories/search" element={<MemorySearchPage />} />
         <Route path="/page/memories/profile" element={<ProfileCrudPage />} />
         <Route path="/page/memories/strategies" element={<StrategiesPage />} />
+        <Route path="/page/memories/digests" element={<DigestsPage />} />
         {/* 会话管理 */}
         <Route path="/page/sessions" element={<SessionsPage />} />
         <Route path="/page/sessions/summary" element={<SummaryCrudPage />} />
