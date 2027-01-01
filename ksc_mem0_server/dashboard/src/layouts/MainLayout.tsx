@@ -108,6 +108,11 @@ export default function MainLayout() {
   const { token } = theme.useToken();
 
   const [collapsed, setCollapsed] = useState(false);
+  // openKeys 受控:初始展开当前路由所属分组,用户可自由展开/折叠多个分组。
+  // 不能写死成"仅当前分组",否则点击其它分组的子菜单时 openKeys 被压回旧分组,跳转失效。
+  const [openKeys, setOpenKeys] = useState<string[]>(
+    groupOf(location.pathname) ? [groupOf(location.pathname)] : ["memories"],
+  );
 
   const isHome = location.pathname === "/";
   const selectedKey = isHome ? "" : location.pathname;
@@ -116,6 +121,11 @@ export default function MainLayout() {
   // 面包屑:首页"概览",子页"分组 / 子项"
   const subLabel = isHome ? "" : labelMap[location.pathname] ?? "";
   const gLabel = isHome ? "" : groupLabel[openGroup] ?? "";
+
+  // 切换分组展开/折叠(SubMenu 标题点击);同组折叠再展开。
+  const onOpenChange = (keys: string[]) => {
+    setOpenKeys(keys);
+  };
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -146,8 +156,8 @@ export default function MainLayout() {
           theme="dark"
           mode="inline"
           selectedKeys={selectedKey ? [selectedKey] : []}
-          defaultOpenKeys={openGroup ? [openGroup] : []}
-          openKeys={collapsed ? [] : openGroup ? [openGroup] : undefined}
+          openKeys={collapsed ? [] : openKeys}
+          onOpenChange={onOpenChange}
           items={menuItems}
           onClick={({ key }) => navigate(key)}
         />
