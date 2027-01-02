@@ -753,21 +753,18 @@ class TokenMetricsStore:
 
         `pg_advisory_lock` 是会话级的，必须与 `pg_advisory_unlock` 使用同一条连接；
         拿不到锁时返回 False，调用方跳过本轮即可（下一轮会重试）。
-        name 通过 md5 哈希取 int8 作为 advisory lock key。
+        name 通过 hashtext 取 int4(天然在 bigint 范围内)作为 advisory lock key。
         """
-        import hashlib
-
-        key = int.from_bytes(hashlib.md5(name.encode()).digest()[:8], "big", signed=False)
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT pg_try_advisory_lock(%s)", (key,))
+                cur.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (name,))
                 row = cur.fetchone()
                 acquired = bool(row and row[0])
             yield acquired
             if acquired:
                 try:
                     with conn.cursor() as cur:
-                        cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
+                        cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (name,))
                     conn.commit()
                 except Exception:
                     logger.debug("[token_metrics] release rollup lock failed", exc_info=True)

@@ -37,10 +37,17 @@ def create_product_database(product_id: str) -> str:
 
 
 def init_product_schema(pool) -> None:
-    """在新 product 库内建 vector 扩展与 revisions 表(幂等)。"""
+    """在新 product 库内建 vector 扩展与 revisions 表(幂等)。
+
+    vectorscale(DiskANN)扩展在高维向量(≥2000)时必需,幂等创建:未装则跳过。
+    """
     with pool.connection() as conn:
         with conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            try:
+                cur.execute("CREATE EXTENSION IF NOT EXISTS vectorscale")
+            except psycopg.errors.UndefinedFile:
+                logger.debug("vectorscale extension not available, DiskANN disabled")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS revisions (

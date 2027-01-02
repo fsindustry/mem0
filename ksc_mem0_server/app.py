@@ -170,7 +170,12 @@ def create_app() -> FastAPI:
     # catch-all 须在所有 API 路由(/v1/*、/memories、/search、/health、/ready)之后注册,
     # 已注册路由优先匹配不会被吞;对 API 前缀路径显式 404 防止未知 API 返回 HTML。
     if s.dashboard_enabled:
-        static_path = Path(__file__).parent / s.dashboard_static_dir
+        # dashboard_static_dir 可以是相对路径(相对 ksc_mem0_server 包目录)或绝对路径。
+        static_dir_setting = Path(s.dashboard_static_dir)
+        if static_dir_setting.is_absolute():
+            static_path = static_dir_setting
+        else:
+            static_path = Path(__file__).parent / static_dir_setting
         if static_path.is_dir():
             index_html = static_path / "index.html"
 

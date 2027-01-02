@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from psycopg import sql
 from psycopg.types.json import Json
 
+from ..vectors.index_util import ensure_vector_index
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,11 +39,7 @@ class SharedVectorStore:
                         "CREATE TABLE IF NOT EXISTS {} (id VARCHAR(64) PRIMARY KEY, embedding vector({}), metadata JSONB)"
                     ).format(sql.Identifier(self.collection), sql.Literal(self.dims))
                 )
-                cur.execute(
-                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} USING hnsw (embedding vector_l2_ops)").format(
-                        sql.Identifier(f"{self.collection}_emb_idx"), sql.Identifier(self.collection)
-                    )
-                )
+                ensure_vector_index(cur, self.collection, "embedding", self.dims)
             conn.commit()
 
     @staticmethod

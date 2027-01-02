@@ -280,10 +280,14 @@ class PGVector(VectorStoreBase):
                 );
                 """).format(self._col(), sql.Literal(self.embedding_model_dims))
             )
-            if self.use_diskann and self.embedding_model_dims < 2000:
+            # HNSW/ivfflat 限制 2000 维;高维时必须用 DiskANN(vectorscale)。
+            use_diskann_effective = self.use_diskann
+            if not use_diskann_effective and self.embedding_model_dims >= 2000:
+                cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'vectorscale'")
+                use_diskann_effective = cur.fetchone() is not None
+            if use_diskann_effective:
                 cur.execute("SELECT * FROM pg_extension WHERE extname = 'vectorscale'")
                 if cur.fetchone():
-                    # Create DiskANN index if extension is installed for faster search
                     cur.execute(
                         sql.SQL("""
                         CREATE INDEX IF NOT EXISTS {} ON {}
@@ -293,7 +297,17 @@ class PGVector(VectorStoreBase):
                             self._col(),
                         )
                     )
-            elif self.use_hnsw:
+                elif self.use_hnsw and self.embedding_model_dims < 2000:
+                    cur.execute(
+                        sql.SQL("""
+                        CREATE INDEX IF NOT EXISTS {} ON {}
+                        USING hnsw (vector vector_cosine_ops)
+                        """).format(
+                            sql.Identifier(f"{self.collection_name}_hnsw_idx"),
+                            self._col(),
+                        )
+                    )
+            elif self.use_hnsw and self.embedding_model_dims < 2000:
                 cur.execute(
                     sql.SQL("""
                     CREATE INDEX IF NOT EXISTS {} ON {}
